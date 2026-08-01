@@ -13,6 +13,10 @@ const config: Phaser.Types.Core.GameConfig = {
     autoCenter: Phaser.Scale.CENTER_BOTH,
     width: 960,
     height: 640,
+    expandParent: true,
+  },
+  input: {
+    activePointers: 3,
   },
   pixelArt: true,
   scene: [BootScene, MenuScene, PlayScene, ResultsScene],

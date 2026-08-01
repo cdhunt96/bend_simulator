@@ -1,12 +1,10 @@
 import { amenityLabel, isAmenityTool } from "./catalog";
 import {
   BREWERY_COST,
-  BRIDGE_COST,
   DOG_PARK_COST,
   MAP_H,
   MAP_W,
   PICKLEBALL_COST,
-  ROAD_COST,
   ROUNDABOUT_COST,
   VOLLEYBALL_COST,
   type AmenityTool,
@@ -14,7 +12,11 @@ import {
   type DestinationDef,
   type Terrain,
 } from "./constants";
-import { DESTINATIONS, createBendTerrain } from "./BendMap";
+import {
+  DESTINATIONS,
+  createBendTerrain,
+  seedBendRoadNetwork,
+} from "./BendMap";
 import {
   roadArmCount,
   roundaboutCapacityBonus,
@@ -61,6 +63,9 @@ export class GridModel {
 
   constructor(startingMoney: number) {
     this.terrain = createBendTerrain();
+    const seeded = seedBendRoadNetwork(this.terrain);
+    this.roadsBuilt = seeded.roads;
+    this.bridgesBuilt = seeded.bridges;
     this.destinations = DESTINATIONS.map((d) => ({ ...d }));
     this.money = startingMoney;
 
@@ -78,9 +83,7 @@ export class GridModel {
     return this.terrain[y][x];
   }
 
-  costFor(tool: BuildTool, x: number, y: number): number {
-    const t = this.get(x, y);
-    if (!t) return Infinity;
+  costFor(tool: BuildTool, _x: number, _y: number): number {
     if (isAmenityTool(tool)) {
       switch (tool) {
         case "brewery":
@@ -93,10 +96,8 @@ export class GridModel {
           return VOLLEYBALL_COST;
       }
     }
-    if (tool === "bridge") return BRIDGE_COST;
     if (tool === "roundabout") return ROUNDABOUT_COST;
-    if (t === "water") return BRIDGE_COST;
-    return ROAD_COST;
+    return Infinity;
   }
 
   canPlace(tool: BuildTool, x: number, y: number): boolean {
@@ -107,23 +108,11 @@ export class GridModel {
       return t === "grass" || t === "tree";
     }
 
-    if (
-      t === "destination" ||
-      t === "butte" ||
-      t === "roundabout" ||
-      isAmenityTerrain(t)
-    ) {
-      return false;
+    // Roads are static — only upgrade junctions with roundabouts.
+    if (tool === "roundabout") {
+      return t === "road" || t === "bridge";
     }
-    if (t === "road" || t === "bridge") {
-      return tool === "roundabout";
-    }
-    if (t === "water") {
-      return tool === "bridge" || tool === "road";
-    }
-    if (t === "grass" || t === "tree") {
-      return tool === "road" || tool === "roundabout";
-    }
+
     return false;
   }
 
@@ -148,24 +137,14 @@ export class GridModel {
       return true;
     }
 
-    const current = this.terrain[y][x];
-    let next: Terrain;
-
     if (tool === "roundabout") {
-      next = "roundabout";
       this.roundabouts += 1;
-    } else if (tool === "bridge" || current === "water") {
-      next = "bridge";
-      this.roadsBuilt += 1;
-      this.bridgesBuilt += 1;
-    } else {
-      next = "road";
-      this.roadsBuilt += 1;
+      this.money -= cost;
+      this.terrain[y][x] = "roundabout";
+      return true;
     }
 
-    this.money -= cost;
-    this.terrain[y][x] = next;
-    return true;
+    return false;
   }
 
   countByKind(kind: DestinationDef["kind"]): number {
@@ -315,12 +294,13 @@ export class GridModel {
         circleCap += roundaboutCapacityBonus(roadArmCount(this, x, y));
       }
     }
+    // Static roads give a modest base; roundabouts are the real flow lever.
     return (
-      this.roadsBuilt * 0.55 +
-      this.bridgesBuilt * 1.0 +
+      this.roadsBuilt * 0.22 +
+      this.bridgesBuilt * 0.55 +
       circleCap +
       this.amenitiesBuilt * 0.35 +
-      7
+      10
     );
   }
 }

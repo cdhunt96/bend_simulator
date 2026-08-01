@@ -61,7 +61,6 @@ export class BootScene extends Phaser.Scene {
     }
     this.load.image("road", `assets/game/roads/road_10.png?v=${v}`); // fallback EW
     this.load.image("roundabout", `assets/game/roundabout.png?v=${v}`);
-    this.load.image("butte", `assets/game/butte.png?v=${v}`);
     this.load.image("bridge", `assets/game/bridge.png?v=${v}`);
     this.load.image("brewery", `assets/game/brewery.png?v=${v}`);
     this.load.image("dog_park", `assets/game/dog_park.png?v=${v}`);

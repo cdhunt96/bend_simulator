@@ -4,6 +4,8 @@ import {
   ALL_BUILD_TOOLS,
   LIFESTYLE_ITEMS,
   isAmenityTool,
+  type LifestyleInfo,
+  type ToolInfo,
 } from "../game/catalog";
 import {
   LOW_SAT_THRESHOLD,
@@ -14,6 +16,7 @@ import {
   STARTING_HAPPINESS,
   STARTING_MONEY,
   TILE,
+  TOOLBAR_H,
   TRIP_INTERVAL_MS,
   TRIP_PAYOUT,
   type BuildTool,
@@ -51,10 +54,14 @@ const CAR_KEYS = [
   "traffic_car_7",
 ] as const;
 
+type ToolbarEntry =
+  | { kind: "build"; info: ToolInfo }
+  | { kind: "life"; info: LifestyleInfo };
+
 export class PlayScene extends Phaser.Scene {
   grid!: GridModel;
   sim!: Simulation;
-  private tool: BuildTool = "road";
+  private tool: BuildTool = "roundabout";
   private tileSprites: Phaser.GameObjects.Image[][] = [];
   private overlaySprites: Array<Phaser.GameObjects.Image | null>[] = [];
   private destLabels: Phaser.GameObjects.Text[] = [];
@@ -77,6 +84,27 @@ export class PlayScene extends Phaser.Scene {
   private readonly cell = TILE * SCALE;
   private dogSprites: Phaser.GameObjects.Image[] = [];
   private traffic = new TrafficController();
+  private toolButtons: Array<{
+    entry: ToolbarEntry;
+    box: Phaser.GameObjects.Rectangle;
+    label: Phaser.GameObjects.Text;
+  }> = [];
+  private uiLayer!: Phaser.GameObjects.Container;
+  private uiCam!: Phaser.Cameras.Scene2D.Camera;
+  private panning = false;
+  private panLastX = 0;
+  private panLastY = 0;
+  private pinchStartDist = 0;
+  private pinchStartZoom = 1;
+  private minZoom = 0.55;
+  private maxZoom = 2.2;
+  private mapOffsetX = 0;
+  private mapOffsetY = 0;
+  private suppressPlaceUntil = 0;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private dragMoved = false;
+  private pendingPlace: Phaser.Input.Pointer | null = null;
 
   constructor() {
     super("Play");
@@ -85,8 +113,13 @@ export class PlayScene extends Phaser.Scene {
   create(data?: { difficulty?: DifficultyId }): void {
     this.ended = false;
     this.secondsLeft = RUN_SECONDS;
-    this.tool = "road";
+    this.tool = "roundabout";
     this.traffic.reset();
+    this.toolButtons = [];
+    this.panning = false;
+    this.mapOffsetX = 0;
+    this.mapOffsetY = 0;
+    this.suppressPlaceUntil = 0;
     const difficulty = data?.difficulty ?? "normal";
     this.sim = new Simulation(difficulty);
     const money = Math.max(
@@ -102,17 +135,31 @@ export class PlayScene extends Phaser.Scene {
 
     this.input.removeAllListeners();
     this.input.keyboard?.removeAllListeners();
+    this.input.addPointer(2);
+
+    this.cameras.main.setBackgroundColor(0x1a2330);
+    this.cameras.main.setZoom(1);
+    this.cameras.main.setScroll(0, 0);
+    this.uiCam = this.cameras.add(
+      0,
+      0,
+      this.scale.width,
+      this.scale.height,
+    );
+    this.uiCam.setScroll(0, 0);
 
     const worldW = MAP_W * this.cell;
-    this.cameras.main.setBackgroundColor(0x1a2330);
-    this.worldRoot = this.add.container(
-      Math.max(8, (this.scale.width - worldW) / 2),
-      58,
-    );
+    const worldH = MAP_H * this.cell;
+    const topHud = 52;
+    const availH = this.scale.height - topHud - TOOLBAR_H;
+    this.mapOffsetX = Math.max(8, (this.scale.width - worldW) / 2);
+    this.mapOffsetY = topHud + Math.max(4, (availH - worldH) / 2);
+
+    this.worldRoot = this.add.container(this.mapOffsetX, this.mapOffsetY);
+    this.uiCam.ignore(this.worldRoot);
 
     this.buildTileLayer();
     this.redrawDestinationLabels();
-    this.seedStarterRoads();
     // Opening satisfaction is always 50% — first tick recomputes from systems.
     this.sim.happiness = STARTING_HAPPINESS;
     this.sim.peakHappiness = STARTING_HAPPINESS;
@@ -124,6 +171,9 @@ export class PlayScene extends Phaser.Scene {
       .setVisible(false);
     this.worldRoot.add(this.hover);
 
+    this.uiLayer = this.add.container(0, 0).setDepth(200);
+    this.cameras.main.ignore(this.uiLayer);
+
     this.costLabel = this.add
       .text(0, 0, "", {
         fontFamily: "monospace",
@@ -134,8 +184,10 @@ export class PlayScene extends Phaser.Scene {
       })
       .setDepth(50)
       .setVisible(false);
+    this.uiLayer.add(this.costLabel);
 
     this.buildHud();
+    this.buildToolbar();
     this.bindInput();
 
     this.time.addEvent({
@@ -157,40 +209,12 @@ export class PlayScene extends Phaser.Scene {
     });
 
     this.showToast(
-      `${this.sim.difficulty.label}: keep satisfaction ≥${LOW_SAT_THRESHOLD}% or lose hearts`,
+      `${this.sim.difficulty.label}: roads are built — place roundabouts as traffic rises`,
     );
-  }
-
-  private seedStarterRoads(): void {
-    const downtown = this.grid.destinations.find((d) => d.id === "downtown");
-    if (!downtown) return;
-    // Stub network near Downtown → Box Factory so the first trips are obvious
-    const seeds: Array<[number, number]> = [
-      [downtown.x - 1, downtown.y],
-      [downtown.x - 1, downtown.y + 1],
-      [downtown.x - 1, downtown.y + 2],
-      [downtown.x - 1, downtown.y + 3],
-      [downtown.x, downtown.y + 1],
-    ];
-    for (const [x, y] of seeds) {
-      if (!this.grid.inBounds(x, y)) continue;
-      const t = this.grid.terrain[y][x];
-      if (t !== "grass" && t !== "tree") continue;
-      this.grid.terrain[y][x] = "road";
-      this.grid.roadsBuilt += 1;
-    }
-    for (const [x, y] of seeds) {
-      if (!this.grid.inBounds(x, y)) continue;
-      if (this.grid.terrain[y][x] === "road") {
-        this.redrawTile(x, y);
-        this.refreshRoadNeighbors(x, y);
-      }
-    }
   }
 
   private baseTexture(terrain: Terrain, x = 0, y = 0): string {
     if (terrain === "water") return "water";
-    if (terrain === "butte") return "butte";
     if (terrain === "road" || terrain === "bridge" || terrain === "roundabout") {
       return roadTextureKey(this.grid, x, y);
     }
@@ -267,18 +291,21 @@ export class PlayScene extends Phaser.Scene {
       color: "#e8f0e8",
     } as const;
 
-    this.add.rectangle(0, 0, this.scale.width, 52, 0x101820, 0.95).setOrigin(0);
+    const bar = this.add
+      .rectangle(0, 0, this.scale.width, 52, 0x101820, 0.95)
+      .setOrigin(0);
+    this.uiLayer.add(bar);
 
-    this.hudHearts = this.add.text(10, 4, "", {
+    this.hudHearts = this.add.text(8, 4, "", {
       fontFamily: "monospace",
-      fontSize: "14px",
+      fontSize: "13px",
       color: "#e07070",
     });
-    this.hudMoney = this.add.text(200, 6, "", style);
-    this.hudPop = this.add.text(270, 6, "", style);
-    this.hudHappy = this.add.text(370, 6, "", { ...style, color: "#7ec8a3" });
-    this.hudTraffic = this.add.text(480, 6, "", { ...style, color: "#e0b070" });
-    this.hudTimer = this.add.text(10, 28, "", style);
+    this.hudMoney = this.add.text(168, 6, "", style);
+    this.hudPop = this.add.text(236, 6, "", style);
+    this.hudHappy = this.add.text(330, 6, "", { ...style, color: "#7ec8a3" });
+    this.hudTraffic = this.add.text(430, 6, "", { ...style, color: "#e0b070" });
+    this.hudTimer = this.add.text(8, 28, "", style);
     this.hudTool = this.add.text(120, 28, "", style);
     this.hudLife = this.add.text(280, 28, "", {
       ...style,
@@ -286,17 +313,18 @@ export class PlayScene extends Phaser.Scene {
       color: "#b8c8ba",
     });
 
-    this.add
-      .text(
-        10,
-        this.scale.height - 22,
-        "1-3 roads  4 Brewery  5 Dog Park  6 Pickleball Court  7 Volleyball Court  8 Gear Store  9 Dog Shelter  ·  Esc end",
-        {
-          fontFamily: "monospace",
-          fontSize: "10px",
-          color: "#8a9a8c",
-        },
-      );
+    for (const t of [
+      this.hudHearts,
+      this.hudMoney,
+      this.hudPop,
+      this.hudHappy,
+      this.hudTraffic,
+      this.hudTimer,
+      this.hudTool,
+      this.hudLife,
+    ]) {
+      this.uiLayer.add(t);
+    }
 
     this.toast = this.add
       .text(this.scale.width / 2, 58, "", {
@@ -309,8 +337,133 @@ export class PlayScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(100)
       .setAlpha(0);
+    this.uiLayer.add(this.toast);
 
     this.refreshHud();
+  }
+
+  private buildToolbar(): void {
+    const y = this.scale.height - TOOLBAR_H;
+    const bg = this.add
+      .rectangle(0, y, this.scale.width, TOOLBAR_H, 0x101820, 0.97)
+      .setOrigin(0);
+    this.uiLayer.add(bg);
+
+    const entries: ToolbarEntry[] = [
+      ...ALL_BUILD_TOOLS.map((info) => ({ kind: "build" as const, info })),
+      ...LIFESTYLE_ITEMS.map((info) => ({ kind: "life" as const, info })),
+    ];
+
+    const pad = 6;
+    const gap = 4;
+    const zoomW = 36;
+    const endW = 52;
+    const reserved = zoomW * 2 + endW + gap * 4 + pad * 2;
+    const avail = this.scale.width - reserved;
+    const btnW = Math.min(86, Math.floor((avail - gap * (entries.length - 1)) / entries.length));
+    const btnH = 54;
+    let x = pad;
+
+    for (const entry of entries) {
+      const box = this.add
+        .rectangle(x + btnW / 2, y + TOOLBAR_H / 2, btnW, btnH, 0x2a3a4a)
+        .setStrokeStyle(2, 0x5a6a5c)
+        .setInteractive({ useHandCursor: true });
+      const label = this.add
+        .text(x + btnW / 2, y + TOOLBAR_H / 2, this.toolbarLabel(entry), {
+          fontFamily: "monospace",
+          fontSize: btnW < 70 ? "10px" : "11px",
+          color: "#e8f0e8",
+          align: "center",
+        })
+        .setOrigin(0.5);
+
+      box.on("pointerdown", (p: Phaser.Input.Pointer) => {
+        p.event?.stopPropagation?.();
+        if (entry.kind === "build") {
+          this.setTool(entry.info.id, entry.info.hint);
+        } else {
+          this.buyLifestyle(entry.info.id);
+        }
+      });
+
+      this.uiLayer.add(box);
+      this.uiLayer.add(label);
+      this.toolButtons.push({ entry, box, label });
+      x += btnW + gap;
+    }
+
+    const zy = y + TOOLBAR_H / 2;
+    x = this.scale.width - pad - endW - gap - zoomW * 2 - gap;
+    this.makeChromeButton(x + zoomW / 2, zy, zoomW, btnH, "−", () =>
+      this.nudgeZoom(-0.15),
+    );
+    x += zoomW + gap;
+    this.makeChromeButton(x + zoomW / 2, zy, zoomW, btnH, "+", () =>
+      this.nudgeZoom(0.15),
+    );
+    x += zoomW + gap;
+    this.makeChromeButton(x + endW / 2, zy, endW, btnH, "End", () =>
+      this.endRun(),
+    );
+
+    this.refreshToolbar();
+  }
+
+  private makeChromeButton(
+    cx: number,
+    cy: number,
+    w: number,
+    h: number,
+    text: string,
+    onClick: () => void,
+  ): void {
+    const box = this.add
+      .rectangle(cx, cy, w, h, 0x2a3a4a)
+      .setStrokeStyle(2, 0x5a6a5c)
+      .setInteractive({ useHandCursor: true });
+    const label = this.add
+      .text(cx, cy, text, {
+        fontFamily: "monospace",
+        fontSize: "14px",
+        color: "#e8f0e8",
+      })
+      .setOrigin(0.5);
+    box.on("pointerdown", (p: Phaser.Input.Pointer) => {
+      p.event?.stopPropagation?.();
+      onClick();
+    });
+    this.uiLayer.add(box);
+    this.uiLayer.add(label);
+  }
+
+  private toolbarLabel(entry: ToolbarEntry): string {
+    if (entry.kind === "build") {
+      return `${entry.info.shortLabel}\n$${entry.info.cost}`;
+    }
+    return `${entry.info.shortLabel}\n$${entry.info.cost}`;
+  }
+
+  private refreshToolbar(): void {
+    for (const b of this.toolButtons) {
+      if (b.entry.kind === "build") {
+        const selected = b.entry.info.id === this.tool;
+        b.box.setFillStyle(selected ? 0x7ec8a3 : 0x2a3a4a);
+        b.box.setStrokeStyle(2, selected ? 0x9ee0bb : 0x5a6a5c);
+        b.label.setColor(selected ? "#1a2330" : "#e8f0e8");
+      } else {
+        b.box.setFillStyle(0x2a3a4a);
+        b.box.setStrokeStyle(2, 0x5a6a5c);
+        b.label.setColor("#e8f0e8");
+      }
+    }
+  }
+
+  private setTool(tool: BuildTool, msg: string): void {
+    this.tool = tool;
+    this.refreshHud();
+    this.refreshToolbar();
+    this.showToast(msg);
   }
 
   refreshHud(): void {
@@ -335,7 +488,7 @@ export class PlayScene extends Phaser.Scene {
 
     const L = this.sim.lifestyle;
     this.hudLife.setText(
-      `${this.sim.difficulty.label}  ·  Gear store ${L.gear}  ·  Breweries ${this.grid.countByKind("brewery")}  ·  Dog parks ${this.grid.countByKind("dog_park")}`,
+      `${this.sim.difficulty.label}  ·  Circles ${this.grid.roundabouts}  ·  Gear ${L.gear}  ·  Dogs ${L.dogs}`,
     );
 
     this.hudHappy.setColor(
@@ -369,51 +522,154 @@ export class PlayScene extends Phaser.Scene {
   }
 
   private bindInput(): void {
-    const setTool = (tool: BuildTool, msg: string) => {
-      this.tool = tool;
-      this.refreshHud();
-      this.showToast(msg);
-    };
-
     this.input.keyboard?.on("keydown-ONE", () =>
-      setTool("road", "Road — connect the city"),
+      this.setTool("roundabout", "Roundabout — best on busy 3–4 way junctions"),
     );
     this.input.keyboard?.on("keydown-TWO", () =>
-      setTool("roundabout", "Roundabout — best on busy 3–4 way junctions"),
+      this.setTool("brewery", "Brewery — happiness + trips"),
     );
     this.input.keyboard?.on("keydown-THREE", () =>
-      setTool("bridge", "Bridge — cross the Deschutes"),
+      this.setTool("dog_park", "Dog Park — parks for pups"),
     );
     this.input.keyboard?.on("keydown-FOUR", () =>
-      setTool("brewery", "Brewery — happiness + trips"),
+      this.setTool("pickleball", "Pickleball court"),
     );
     this.input.keyboard?.on("keydown-FIVE", () =>
-      setTool("dog_park", "Dog Park — parks for pups"),
+      this.setTool("volleyball", "Volleyball court"),
     );
-    this.input.keyboard?.on("keydown-SIX", () =>
-      setTool("pickleball", "Pickleball court"),
-    );
-    this.input.keyboard?.on("keydown-SEVEN", () =>
-      setTool("volleyball", "Volleyball court"),
-    );
-    this.input.keyboard?.on("keydown-EIGHT", () => this.buyLifestyle("gear"));
-    this.input.keyboard?.on("keydown-NINE", () => this.buyLifestyle("dog"));
+    this.input.keyboard?.on("keydown-SIX", () => this.buyLifestyle("gear"));
+    this.input.keyboard?.on("keydown-SEVEN", () => this.buyLifestyle("dog"));
     this.input.keyboard?.on("keydown-ESC", () => this.endRun());
+    this.input.keyboard?.on("keydown-PLUS", () => this.nudgeZoom(0.15));
+    this.input.keyboard?.on("keydown-NUMPAD_ADD", () => this.nudgeZoom(0.15));
+    this.input.keyboard?.on("keydown-MINUS", () => this.nudgeZoom(-0.15));
+    this.input.keyboard?.on("keydown-NUMPAD_SUBTRACT", () =>
+      this.nudgeZoom(-0.15),
+    );
 
     this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
-      if (p.rightButtonDown()) return;
-      this.painting = true;
-      this.tryPlaceAtPointer(p);
-    });
-    this.input.on("pointerup", () => {
+      if (this.isUiPointer(p)) return;
+      if (p.rightButtonDown()) {
+        this.beginPan(p);
+        return;
+      }
+      if (this.input.pointer1.isDown && this.input.pointer2.isDown) {
+        this.beginPinch();
+        return;
+      }
+      this.dragStartX = p.x;
+      this.dragStartY = p.y;
+      this.dragMoved = false;
+      this.pendingPlace = p;
       this.painting = false;
     });
-    this.input.on("pointermove", (p: Phaser.Input.Pointer) => {
-      this.updateHover(p);
-      if (this.painting && !isAmenityTool(this.tool)) {
+    this.input.on("pointerup", (p: Phaser.Input.Pointer) => {
+      if (
+        this.pendingPlace &&
+        !this.dragMoved &&
+        !this.panning &&
+        !this.isUiPointer(p)
+      ) {
         this.tryPlaceAtPointer(p);
       }
+      this.painting = false;
+      this.panning = false;
+      this.pinchStartDist = 0;
+      this.pendingPlace = null;
+      this.dragMoved = false;
     });
+    this.input.on("pointermove", (p: Phaser.Input.Pointer) => {
+      if (this.input.pointer1.isDown && this.input.pointer2.isDown) {
+        this.beginPinch();
+        this.updatePinch();
+        return;
+      }
+      if (p.isDown && !this.isUiPointer(p)) {
+        const dist = Phaser.Math.Distance.Between(
+          this.dragStartX,
+          this.dragStartY,
+          p.x,
+          p.y,
+        );
+        if (!this.panning && dist > 16) {
+          this.dragMoved = true;
+          this.beginPan(p);
+        }
+      }
+      if (this.panning || p.rightButtonDown()) {
+        this.updatePan(p);
+        return;
+      }
+      this.updateHover(p);
+    });
+
+    this.input.on(
+      "wheel",
+      (
+        _p: Phaser.Input.Pointer,
+        _g: unknown,
+        _dx: number,
+        dy: number,
+      ) => {
+        this.nudgeZoom(dy > 0 ? -0.1 : 0.1);
+      },
+    );
+  }
+
+  private isUiPointer(p: Phaser.Input.Pointer): boolean {
+    return p.y < 52 || p.y > this.scale.height - TOOLBAR_H;
+  }
+
+  private beginPan(p: Phaser.Input.Pointer): void {
+    this.panning = true;
+    this.painting = false;
+    this.panLastX = p.x;
+    this.panLastY = p.y;
+  }
+
+  private updatePan(p: Phaser.Input.Pointer): void {
+    if (!this.panning && !p.isDown) return;
+    if (!this.panning) this.beginPan(p);
+    const zoom = this.cameras.main.zoom;
+    const dx = (p.x - this.panLastX) / zoom;
+    const dy = (p.y - this.panLastY) / zoom;
+    this.panLastX = p.x;
+    this.panLastY = p.y;
+    this.cameras.main.scrollX -= dx;
+    this.cameras.main.scrollY -= dy;
+    this.suppressPlaceUntil = this.time.now + 180;
+  }
+
+  private beginPinch(): void {
+    const p1 = this.input.pointer1;
+    const p2 = this.input.pointer2;
+    this.pinchStartDist = Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y);
+    this.pinchStartZoom = this.cameras.main.zoom;
+    this.painting = false;
+    this.panning = false;
+  }
+
+  private updatePinch(): void {
+    const p1 = this.input.pointer1;
+    const p2 = this.input.pointer2;
+    if (!p1.isDown || !p2.isDown || this.pinchStartDist <= 0) return;
+    const dist = Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y);
+    const next = Phaser.Math.Clamp(
+      this.pinchStartZoom * (dist / this.pinchStartDist),
+      this.minZoom,
+      this.maxZoom,
+    );
+    this.cameras.main.setZoom(next);
+    this.suppressPlaceUntil = this.time.now + 180;
+  }
+
+  private nudgeZoom(delta: number): void {
+    const next = Phaser.Math.Clamp(
+      this.cameras.main.zoom + delta,
+      this.minZoom,
+      this.maxZoom,
+    );
+    this.cameras.main.setZoom(next);
   }
 
   private buyLifestyle(item: LifestyleItem): void {
@@ -445,7 +701,14 @@ export class PlayScene extends Phaser.Scene {
       )
       .setScale(SCALE)
       .setDepth(12);
+    this.ignoreOnUiCam(dog);
     this.dogSprites.push(dog);
+  }
+
+  private ignoreOnUiCam(
+    obj: Phaser.GameObjects.GameObject | Phaser.GameObjects.GameObject[],
+  ): void {
+    this.uiCam?.ignore(obj);
   }
 
   private wanderDogs(): void {
@@ -466,8 +729,12 @@ export class PlayScene extends Phaser.Scene {
   private pointerToTile(
     p: Phaser.Input.Pointer,
   ): { x: number; y: number } | null {
-    const localX = p.x - this.worldRoot.x;
-    const localY = p.y - this.worldRoot.y;
+    if (this.isUiPointer(p)) return null;
+    const cam = this.cameras.main;
+    const worldX = cam.scrollX + p.x / cam.zoom;
+    const worldY = cam.scrollY + p.y / cam.zoom;
+    const localX = worldX - this.worldRoot.x;
+    const localY = worldY - this.worldRoot.y;
     const x = Math.floor(localX / this.cell);
     const y = Math.floor(localY / this.cell);
     if (!this.grid.inBounds(x, y)) return null;
@@ -482,41 +749,36 @@ export class PlayScene extends Phaser.Scene {
       return;
     }
 
-    let tool = this.tool;
-    const terrain = this.grid.get(tile.x, tile.y);
-    if (tool === "road" && terrain === "water") tool = "bridge";
-
-    const cost = this.grid.costFor(tool, tile.x, tile.y);
+    const cost = this.grid.costFor(this.tool, tile.x, tile.y);
     const ok =
-      this.grid.canPlace(tool, tile.x, tile.y) && this.grid.money >= cost;
+      this.grid.canPlace(this.tool, tile.x, tile.y) && this.grid.money >= cost;
 
     this.hover
       .setPosition(tile.x * this.cell, tile.y * this.cell)
       .setVisible(true)
       .setFillStyle(ok ? 0x7ec8a3 : 0xe07070, 0.4);
 
+    const cam = this.cameras.main;
+    const screenX =
+      (this.worldRoot.x + tile.x * this.cell + 2 - cam.scrollX) * cam.zoom;
+    const screenY =
+      (this.worldRoot.y + tile.y * this.cell - 14 - cam.scrollY) * cam.zoom;
     this.costLabel
       .setText(ok ? `$${cost}` : "blocked")
-      .setPosition(
-        this.worldRoot.x + tile.x * this.cell + 2,
-        this.worldRoot.y + tile.y * this.cell - 14,
-      )
+      .setPosition(screenX, screenY)
       .setVisible(true);
   }
 
   private tryPlaceAtPointer(p: Phaser.Input.Pointer): void {
     if (this.ended) return;
+    if (this.time.now < this.suppressPlaceUntil) return;
     const tile = this.pointerToTile(p);
     if (!tile) return;
 
-    let tool = this.tool;
-    const terrain = this.grid.get(tile.x, tile.y);
-    if (tool === "road" && terrain === "water") tool = "bridge";
-
-    if (!this.grid.canPlace(tool, tile.x, tile.y)) {
+    if (!this.grid.canPlace(this.tool, tile.x, tile.y)) {
       if (!this.painting) {
-        if (terrain === "butte") this.showToast("Can't build on Pilot Butte");
-        else if (
+        const terrain = this.grid.get(tile.x, tile.y);
+        if (
           terrain === "destination" ||
           terrain === "brewery" ||
           terrain === "dog_park" ||
@@ -524,36 +786,40 @@ export class PlayScene extends Phaser.Scene {
           terrain === "volleyball"
         )
           this.showToast("Already a destination");
-        else if (terrain === "water" && tool !== "bridge")
-          this.showToast("Use Bridge (3) over water");
+        else if (terrain === "water")
+          this.showToast("Roads & bridges are already built");
+        else if (terrain === "roundabout")
+          this.showToast("Already a roundabout");
         else if (
           (terrain === "road" || terrain === "bridge") &&
-          tool !== "roundabout"
+          this.tool !== "roundabout"
         )
-          this.showToast("Press 2 for Roundabout on roads");
+          this.showToast("Select Roundabout to upgrade this junction");
+        else if (this.tool === "roundabout")
+          this.showToast("Roundabouts go on existing roads");
       }
       return;
     }
 
-    const cost = this.grid.costFor(tool, tile.x, tile.y);
+    const cost = this.grid.costFor(this.tool, tile.x, tile.y);
     if (this.grid.money < cost) {
       this.showToast(`Need $${cost}`);
       return;
     }
 
     const trafficBefore =
-      tool === "roundabout" ? this.sim.trafficPercent() : 0;
+      this.tool === "roundabout" ? this.sim.trafficPercent() : 0;
 
-    if (!this.grid.place(tool, tile.x, tile.y)) return;
+    if (!this.grid.place(this.tool, tile.x, tile.y)) return;
 
     this.sim.recomputeHappiness(this.grid);
     this.redrawTile(tile.x, tile.y);
     this.refreshRoadNeighbors(tile.x, tile.y);
-    if (isAmenityTool(tool)) this.redrawDestinationLabels();
+    if (isAmenityTool(this.tool)) this.redrawDestinationLabels();
     this.refreshHud();
     this.flashPlace(tile.x, tile.y, cost);
 
-    if (tool === "roundabout") {
+    if (this.tool === "roundabout") {
       const after = this.sim.trafficPercent();
       const arms = roadArmCount(this.grid, tile.x, tile.y);
       const bonus = roundaboutCapacityBonus(arms);
@@ -561,8 +827,8 @@ export class PlayScene extends Phaser.Scene {
         roundaboutFeedbackMessage(arms, trafficBefore, after, bonus),
       );
       this.pulseRoundabout(tile.x, tile.y);
-    } else if (isAmenityTool(tool)) {
-      this.showToast(`${tool.replace("_", " ")} opened — happiness up`);
+    } else if (isAmenityTool(this.tool)) {
+      this.showToast(`${this.tool.replace("_", " ")} opened — happiness up`);
     }
   }
 
@@ -572,6 +838,7 @@ export class PlayScene extends Phaser.Scene {
     const ring = this.add
       .circle(cx, cy, this.cell * 0.7, 0x7ec8a3, 0.35)
       .setDepth(25);
+    this.ignoreOnUiCam(ring);
     this.tweens.add({
       targets: ring,
       scale: 1.8,
@@ -626,6 +893,7 @@ export class PlayScene extends Phaser.Scene {
     const fx = this.add
       .rectangle(cx, cy, this.cell, this.cell, 0xffffff, 0.55)
       .setDepth(20);
+    this.ignoreOnUiCam(fx);
     this.tweens.add({
       targets: fx,
       alpha: 0,
@@ -641,6 +909,7 @@ export class PlayScene extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(30);
+    this.ignoreOnUiCam(tip);
     this.tweens.add({
       targets: tip,
       y: tip.y - 16,
@@ -732,6 +1001,7 @@ export class PlayScene extends Phaser.Scene {
       .image(start.x, start.y, this.pickCarTexture())
       .setScale(SCALE)
       .setDepth(10);
+    this.ignoreOnUiCam(car);
     car.setAngle(this.facingAngle(sx, sy, path[1][0], path[1][1]));
 
     this.sim.activeCars += 1;
@@ -749,6 +1019,7 @@ export class PlayScene extends Phaser.Scene {
         })
         .setOrigin(0.5)
         .setDepth(30);
+      this.ignoreOnUiCam(tip);
       this.tweens.add({
         targets: tip,
         y: tip.y - 18,

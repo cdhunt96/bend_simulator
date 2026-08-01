@@ -1,11 +1,9 @@
 import {
   BREWERY_COST,
-  BRIDGE_COST,
   DOG_COST,
   DOG_PARK_COST,
   GEAR_COST,
   PICKLEBALL_COST,
-  ROAD_COST,
   ROUNDABOUT_COST,
   VOLLEYBALL_COST,
   type AmenityTool,
@@ -17,6 +15,7 @@ import {
 export interface ToolInfo {
   id: BuildTool;
   label: string;
+  shortLabel: string;
   key: string;
   cost: number;
   category: "transport" | "civic";
@@ -26,6 +25,7 @@ export interface ToolInfo {
 export interface LifestyleInfo {
   id: LifestyleItem;
   label: string;
+  shortLabel: string;
   key: string;
   cost: number;
   hint: string;
@@ -33,28 +33,13 @@ export interface LifestyleInfo {
 
 export const TRANSPORT_TOOLS: ToolInfo[] = [
   {
-    id: "road",
-    label: "Road",
-    key: "1",
-    cost: ROAD_COST,
-    category: "transport",
-    hint: "Connect the city",
-  },
-  {
     id: "roundabout",
     label: "Roundabout",
-    key: "2",
+    shortLabel: "Circle",
+    key: "1",
     cost: ROUNDABOUT_COST,
     category: "transport",
-    hint: "Best on 3–4 way junctions",
-  },
-  {
-    id: "bridge",
-    label: "Bridge",
-    key: "3",
-    cost: BRIDGE_COST,
-    category: "transport",
-    hint: "Cross the Deschutes",
+    hint: "Best on busy 3–4 way junctions",
   },
 ];
 
@@ -62,7 +47,8 @@ export const AMENITY_TOOLS: ToolInfo[] = [
   {
     id: "brewery",
     label: "Brewery",
-    key: "4",
+    shortLabel: "Brew",
+    key: "2",
     cost: BREWERY_COST,
     category: "civic",
     hint: "Happiness + trips",
@@ -70,7 +56,8 @@ export const AMENITY_TOOLS: ToolInfo[] = [
   {
     id: "dog_park",
     label: "Dog Park",
-    key: "5",
+    shortLabel: "Park",
+    key: "3",
     cost: DOG_PARK_COST,
     category: "civic",
     hint: "Parks for pups",
@@ -78,7 +65,8 @@ export const AMENITY_TOOLS: ToolInfo[] = [
   {
     id: "pickleball",
     label: "Pickleball Court",
-    key: "6",
+    shortLabel: "Pickle",
+    key: "4",
     cost: PICKLEBALL_COST,
     category: "civic",
     hint: "Peak Bend amenity",
@@ -86,7 +74,8 @@ export const AMENITY_TOOLS: ToolInfo[] = [
   {
     id: "volleyball",
     label: "Volleyball Court",
-    key: "7",
+    shortLabel: "Volley",
+    key: "5",
     cost: VOLLEYBALL_COST,
     category: "civic",
     hint: "River vibes",
@@ -102,14 +91,16 @@ export const LIFESTYLE_ITEMS: LifestyleInfo[] = [
   {
     id: "gear",
     label: "Gear Store",
-    key: "8",
+    shortLabel: "Gear",
+    key: "6",
     cost: GEAR_COST,
     hint: "Trail trips happier",
   },
   {
     id: "dog",
     label: "Dog Shelter",
-    key: "9",
+    shortLabel: "Dogs",
+    key: "7",
     cost: DOG_COST,
     hint: "Park demand + pups",
   },
@@ -125,7 +116,7 @@ export function isAmenityTool(tool: BuildTool): tool is AmenityTool {
 }
 
 export function isTransportTool(tool: BuildTool): tool is TransportTool {
-  return tool === "road" || tool === "roundabout" || tool === "bridge";
+  return tool === "roundabout";
 }
 
 export function amenityLabel(tool: AmenityTool): string {
