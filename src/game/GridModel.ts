@@ -2,6 +2,7 @@ import { amenityLabel, isAmenityTool } from "./catalog";
 import {
   BREWERY_COST,
   DOG_PARK_COST,
+  GEAR_COST,
   MAP_H,
   MAP_W,
   PICKLEBALL_COST,
@@ -34,6 +35,7 @@ const AMENITY_TERRAIN: AmenityTool[] = [
   "dog_park",
   "pickleball",
   "volleyball",
+  "gear_store",
 ];
 
 function isAmenityTerrain(t: Terrain): t is AmenityTool {
@@ -94,6 +96,8 @@ export class GridModel {
           return PICKLEBALL_COST;
         case "volleyball":
           return VOLLEYBALL_COST;
+        case "gear_store":
+          return GEAR_COST;
       }
     }
     if (tool === "roundabout") return ROUNDABOUT_COST;

@@ -275,12 +275,13 @@ export function nicknameFor(
   if (outOfLives) return "Out of Hearts — Pack It In";
   if (happiness >= 78 && lifestyle.dogs >= 2 && lifestyle.gear >= 2)
     return "Livability Legend";
-  if (happiness >= 70 && population >= 1200) return "Keep Bend Weird (and Moving)";
+  if (happiness >= 70 && population >= 120_000)
+    return "Keep Bend Weird (and Moving)";
   if (lifestyle.gear >= 4) return "Trail Town Mayor";
   if (lifestyle.dogs >= 3) return "Dog Town Czar";
   if (happiness >= 60 && trips >= 40) return "Almost a Local";
   if (happiness < 30) return "Still Stuck on Greenwood";
-  if (population >= 1400 && happiness < 45) return "Growth Without Grease";
+  if (population >= 140_000 && happiness < 45) return "Growth Without Grease";
   if (trips >= 20) return "River Crossing Apprentice";
   return "Needs a Map";
 }

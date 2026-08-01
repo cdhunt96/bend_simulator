@@ -2,9 +2,7 @@ import Phaser from "phaser";
 import { gradeFor, nicknameFor } from "../game/BendMap";
 import {
   ALL_BUILD_TOOLS,
-  LIFESTYLE_ITEMS,
   isAmenityTool,
-  type LifestyleInfo,
   type ToolInfo,
 } from "../game/catalog";
 import {
@@ -20,7 +18,6 @@ import {
   TRIP_INTERVAL_MS,
   TRIP_PAYOUT,
   type BuildTool,
-  type LifestyleItem,
   type RunResult,
   type Terrain,
 } from "../game/constants";
@@ -54,9 +51,7 @@ const CAR_KEYS = [
   "traffic_car_7",
 ] as const;
 
-type ToolbarEntry =
-  | { kind: "build"; info: ToolInfo }
-  | { kind: "life"; info: LifestyleInfo };
+type ToolbarEntry = { kind: "build"; info: ToolInfo };
 
 export class PlayScene extends Phaser.Scene {
   grid!: GridModel;
@@ -82,7 +77,6 @@ export class PlayScene extends Phaser.Scene {
   private prevHearts = 10;
   private worldRoot!: Phaser.GameObjects.Container;
   private readonly cell = TILE * SCALE;
-  private gearSprites: Phaser.GameObjects.Image[] = [];
   private waitingCarIds = new Set<string>();
   private traffic = new TrafficController();
   private toolButtons: Array<{
@@ -132,7 +126,6 @@ export class PlayScene extends Phaser.Scene {
     this.destLabels = [];
     this.tileSprites = [];
     this.overlaySprites = [];
-    this.gearSprites = [];
     this.prevHearts = this.sim.hearts;
 
     this.input.removeAllListeners();
@@ -218,6 +211,7 @@ export class PlayScene extends Phaser.Scene {
     if (terrain === "dog_park") return "dog_park";
     if (terrain === "pickleball") return "pickleball";
     if (terrain === "volleyball") return "volleyball";
+    if (terrain === "gear_store") return "gear_store";
     return "grass";
   }
 
@@ -345,10 +339,10 @@ export class PlayScene extends Phaser.Scene {
       .setOrigin(0);
     this.uiLayer.add(bg);
 
-    const entries: ToolbarEntry[] = [
-      ...ALL_BUILD_TOOLS.map((info) => ({ kind: "build" as const, info })),
-      ...LIFESTYLE_ITEMS.map((info) => ({ kind: "life" as const, info })),
-    ];
+    const entries: ToolbarEntry[] = ALL_BUILD_TOOLS.map((info) => ({
+      kind: "build" as const,
+      info,
+    }));
 
     const pad = 6;
     const gap = 4;
@@ -377,11 +371,7 @@ export class PlayScene extends Phaser.Scene {
 
       box.on("pointerdown", (p: Phaser.Input.Pointer) => {
         p.event?.stopPropagation?.();
-        if (entry.kind === "build") {
-          this.setTool(entry.info.id, entry.info.hint);
-        } else {
-          this.buyLifestyle(entry.info.id);
-        }
+        this.setTool(entry.info.id, entry.info.hint);
       });
 
       this.uiLayer.add(box);
@@ -443,16 +433,10 @@ export class PlayScene extends Phaser.Scene {
 
   private refreshToolbar(): void {
     for (const b of this.toolButtons) {
-      if (b.entry.kind === "build") {
-        const selected = b.entry.info.id === this.tool;
-        b.box.setFillStyle(selected ? 0x7ec8a3 : 0x2a3a4a);
-        b.box.setStrokeStyle(2, selected ? 0x9ee0bb : 0x5a6a5c);
-        b.label.setColor(selected ? "#1a2330" : "#e8f0e8");
-      } else {
-        b.box.setFillStyle(0x2a3a4a);
-        b.box.setStrokeStyle(2, 0x5a6a5c);
-        b.label.setColor("#e8f0e8");
-      }
+      const selected = b.entry.info.id === this.tool;
+      b.box.setFillStyle(selected ? 0x7ec8a3 : 0x2a3a4a);
+      b.box.setStrokeStyle(2, selected ? 0x9ee0bb : 0x5a6a5c);
+      b.label.setColor(selected ? "#1a2330" : "#e8f0e8");
     }
   }
 
@@ -468,7 +452,7 @@ export class PlayScene extends Phaser.Scene {
     const s = this.secondsLeft % 60;
     this.hudHearts.setText(this.sim.heartsDisplay());
     this.hudMoney.setText(`$${this.grid.money}`);
-    this.hudPop.setText(`Pop ${this.sim.population}`);
+    this.hudPop.setText(`Pop ${this.sim.population.toLocaleString()}`);
     this.hudHappy.setText(`Happy ${this.sim.happiness}%`);
     this.hudTraffic.setText(
       `${this.sim.trafficLabel()} · ${this.sim.activeCars} cars`,
@@ -483,11 +467,11 @@ export class PlayScene extends Phaser.Scene {
     const info = ALL_BUILD_TOOLS.find((t) => t.id === this.tool);
     this.hudTool.setText(info ? `${info.key}:${info.label}` : this.tool);
 
-    const L = this.sim.lifestyle;
+    const gearStores = this.grid.countByKind("gear_store");
     const wait =
       this.sim.waitingCars > 0 ? `  ·  ${this.sim.waitingCars} waiting` : "";
     this.hudLife.setText(
-      `${this.sim.difficulty.label}  ·  Circles ${this.grid.roundabouts}  ·  Gear stores ${L.gear}${wait}`,
+      `${this.sim.difficulty.label}  ·  Circles ${this.grid.roundabouts}  ·  Gear stores ${gearStores}${wait}`,
     );
 
     this.hudHappy.setColor(
@@ -536,7 +520,9 @@ export class PlayScene extends Phaser.Scene {
     this.input.keyboard?.on("keydown-FIVE", () =>
       this.setTool("volleyball", "Volleyball court"),
     );
-    this.input.keyboard?.on("keydown-SIX", () => this.buyLifestyle("gear"));
+    this.input.keyboard?.on("keydown-SIX", () =>
+      this.setTool("gear_store", "Gear store — place on grass like other amenities"),
+    );
     this.input.keyboard?.on("keydown-ESC", () => this.endRun());
     this.input.keyboard?.on("keydown-PLUS", () => this.nudgeZoom(0.15));
     this.input.keyboard?.on("keydown-NUMPAD_ADD", () => this.nudgeZoom(0.15));
@@ -670,56 +656,6 @@ export class PlayScene extends Phaser.Scene {
     this.cameras.main.setZoom(next);
   }
 
-  private buyLifestyle(item: LifestyleItem): void {
-    if (this.ended) return;
-    const info = LIFESTYLE_ITEMS.find((i) => i.id === item);
-    const happyBefore = this.sim.happiness;
-    if (!this.sim.buyLifestyle(item, this.grid)) {
-      this.showToast(`Need $${info?.cost ?? "?"}`);
-      return;
-    }
-    this.spawnGearStoreSprite();
-    this.refreshHud();
-    const happyAfter = this.sim.happiness;
-    const delta = happyAfter - happyBefore;
-    const deltaTxt = delta >= 0 ? `+${delta}` : `${delta}`;
-    this.showToast(
-      `Gear store #${this.sim.lifestyle.gear} open — Happy ${happyBefore}% → ${happyAfter}% (${deltaTxt})`,
-    );
-  }
-
-  private spawnGearStoreSprite(): void {
-    const trails = this.grid.destinations.filter(
-      (d) =>
-        d.id.includes("phils") ||
-        d.id.includes("shevlin") ||
-        d.id.includes("bachelor") ||
-        d.id === "downtown" ||
-        d.id.includes("old-mill"),
-    );
-    const anchor =
-      trails[Math.floor(Math.random() * Math.max(1, trails.length))] ??
-      this.grid.destinations[0];
-    const jitter = (Math.random() - 0.5) * this.cell * 0.6;
-    const store = this.add
-      .image(
-        this.worldRoot.x + anchor.x * this.cell + this.cell / 2 + jitter,
-        this.worldRoot.y + anchor.y * this.cell + this.cell / 2 + jitter,
-        "brewery",
-      )
-      .setScale(SCALE * 0.85)
-      .setTint(0x8ec8a8)
-      .setDepth(11);
-    this.ignoreOnUiCam(store);
-    this.gearSprites.push(store);
-    this.tweens.add({
-      targets: store,
-      scale: SCALE * 1.05,
-      yoyo: true,
-      duration: 220,
-    });
-  }
-
   private setCarWaiting(carId: string, waiting: boolean): void {
     const before = this.waitingCarIds.size;
     if (waiting) this.waitingCarIds.add(carId);
@@ -794,7 +730,8 @@ export class PlayScene extends Phaser.Scene {
           terrain === "brewery" ||
           terrain === "dog_park" ||
           terrain === "pickleball" ||
-          terrain === "volleyball"
+          terrain === "volleyball" ||
+          terrain === "gear_store"
         )
           this.showToast("Already a destination");
         else if (terrain === "water")
@@ -978,7 +915,11 @@ export class PlayScene extends Phaser.Scene {
       const chance = this.sim.tripSuccessChance(circles, path.length);
       if (Math.random() > chance) continue;
 
-      const mult = this.sim.tripPayoutMultiplier(a, b);
+      const mult = this.sim.tripPayoutMultiplier(
+        a,
+        b,
+        this.grid.countByKind("gear_store"),
+      );
       const payout = Math.max(1, Math.round((TRIP_PAYOUT + (circles > 0 ? 2 : 0)) * mult));
       this.grid.money += payout;
       this.grid.trips += 1;

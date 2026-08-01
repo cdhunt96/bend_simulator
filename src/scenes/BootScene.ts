@@ -66,6 +66,7 @@ export class BootScene extends Phaser.Scene {
     this.load.image("dog_park", `assets/game/dog_park.png?v=${v}`);
     this.load.image("pickleball", `assets/game/pickleball.png?v=${v}`);
     this.load.image("volleyball", `assets/game/volleyball.png?v=${v}`);
+    this.load.image("gear_store", `assets/game/gear_store.png?v=${v}`);
     this.load.image("dog", `assets/game/dog.png?v=${v}`);
 
     // Custom top-down traffic cars (clear vehicle silhouettes)

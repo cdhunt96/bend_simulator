@@ -7,7 +7,6 @@ import {
   VOLLEYBALL_COST,
   type AmenityTool,
   type BuildTool,
-  type LifestyleItem,
   type TransportTool,
 } from "./constants";
 
@@ -18,15 +17,6 @@ export interface ToolInfo {
   key: string;
   cost: number;
   category: "transport" | "civic";
-  hint: string;
-}
-
-export interface LifestyleInfo {
-  id: LifestyleItem;
-  label: string;
-  shortLabel: string;
-  key: string;
-  cost: number;
   hint: string;
 }
 
@@ -79,6 +69,15 @@ export const AMENITY_TOOLS: ToolInfo[] = [
     category: "civic",
     hint: "River vibes",
   },
+  {
+    id: "gear_store",
+    label: "Gear Store",
+    shortLabel: "Gear\nStore",
+    key: "6",
+    cost: GEAR_COST,
+    category: "civic",
+    hint: "Place on grass — happier trails + trip payouts",
+  },
 ];
 
 export const ALL_BUILD_TOOLS: ToolInfo[] = [
@@ -86,23 +85,13 @@ export const ALL_BUILD_TOOLS: ToolInfo[] = [
   ...AMENITY_TOOLS,
 ];
 
-export const LIFESTYLE_ITEMS: LifestyleInfo[] = [
-  {
-    id: "gear",
-    label: "Gear Store",
-    shortLabel: "Gear\nStore",
-    key: "6",
-    cost: GEAR_COST,
-    hint: "Opens a store — happier trails + better trip payouts",
-  },
-];
-
 export function isAmenityTool(tool: BuildTool): tool is AmenityTool {
   return (
     tool === "brewery" ||
     tool === "dog_park" ||
     tool === "pickleball" ||
-    tool === "volleyball"
+    tool === "volleyball" ||
+    tool === "gear_store"
   );
 }
 
@@ -120,5 +109,7 @@ export function amenityLabel(tool: AmenityTool): string {
       return "Pickleball Court";
     case "volleyball":
       return "Volleyball Court";
+    case "gear_store":
+      return "Gear Store";
   }
 }

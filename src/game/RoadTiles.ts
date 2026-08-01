@@ -12,7 +12,8 @@ export function isRoadLike(t: Terrain | null): boolean {
     t === "brewery" ||
     t === "dog_park" ||
     t === "pickleball" ||
-    t === "volleyball"
+    t === "volleyball" ||
+    t === "gear_store"
   );
 }
 

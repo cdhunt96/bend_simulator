@@ -1,5 +1,4 @@
 import {
-  GEAR_COST,
   LOW_SAT_HEART_SECONDS,
   LOW_SAT_THRESHOLD,
   POP_GROWTH_LATE_BONUS,
@@ -10,7 +9,6 @@ import {
   STARTING_HEARTS,
   STARTING_POPULATION,
   type DestinationDef,
-  type LifestyleItem,
   type LifestyleState,
 } from "./constants";
 import {
@@ -93,7 +91,8 @@ export class Simulation {
 
     // Breweries + gear stores pad the budget when the city is livable
     const breweries = grid.countByKind("brewery");
-    const gearBoost = Math.min(0.18, this.lifestyle.gear * 0.04);
+    const gearStores = grid.countByKind("gear_store");
+    const gearBoost = Math.min(0.18, gearStores * 0.04);
     const gained = Math.floor(
       income * (1 + Math.min(0.2, breweries * 0.04) + gearBoost),
     );
@@ -126,6 +125,7 @@ export class Simulation {
 
   recomputeHappiness(grid: GridModel): void {
     this.recomputeTraffic(grid);
+    this.syncLifestyleFromGrid(grid);
 
     const pairs = grid.connectedPairs();
     const maxPairs = Math.max(1, grid.maxPossiblePairs());
@@ -139,15 +139,17 @@ export class Simulation {
     const breweries = grid.countByKind("brewery");
     const pickle = grid.countByKind("pickleball");
     const volley = grid.countByKind("volleyball");
+    const gearStores = grid.countByKind("gear_store");
     const amenityBoost =
       parks * 4 +
       breweries * 3.5 +
       pickle * 3 +
       volley * 3 +
+      gearStores * 3.2 +
       this.connectedAmenityBonus(grid) * 1.2;
 
-    // Gear stores are a clear happiness buy (stacking but capped)
-    const lifestyleBoost = Math.min(16, this.lifestyle.gear * 3.2);
+    // Gear stores stack a bit more for trail-town fantasy (capped)
+    const lifestyleBoost = Math.min(12, gearStores * 2.5);
 
     // Structural traffic pressure (demand vs capacity)
     const congestionHit =
@@ -180,7 +182,7 @@ export class Simulation {
     // Weighted pair load; roundabouts on a corridor cut that pair's demand
     const demandLoad = connectedDemandLoad(grid.connectedPairs(), grid);
     const demand =
-      (this.population / 65 +
+      (this.population / 6500 +
         this.activeCars * 0.45 +
         demandLoad * 0.09) *
       this.difficulty.trafficDemandMul;
@@ -206,17 +208,8 @@ export class Simulation {
     return this.happinessSum / this.happinessSamples;
   }
 
-  buyLifestyle(item: LifestyleItem, grid: GridModel): boolean {
-    if (item !== "gear") return false;
-    if (grid.money < GEAR_COST) return false;
-    grid.money -= GEAR_COST;
-    this.lifestyle.gear += 1;
-    this.recomputeHappiness(grid);
-    return true;
-  }
-
   tripBatchSize(destinationCount = 4, demandLoad = 0): number {
-    const fromPop = 1 + Math.floor(this.population / 240);
+    const fromPop = 1 + Math.floor(this.population / 24_000);
     const fromDests = Math.floor(destinationCount / 5);
     const fromTraffic = this.congestion > 0.45 ? 1 : 0;
     // Busier connected corridors (ODOT-weighted) spawn a few more trips
@@ -235,7 +228,11 @@ export class Simulation {
     );
   }
 
-  tripPayoutMultiplier(a: DestinationDef, b: DestinationDef): number {
+  tripPayoutMultiplier(
+    a: DestinationDef,
+    b: DestinationDef,
+    gearStores = 0,
+  ): number {
     let m = 1;
     const kinds = new Set([a.kind, b.kind]);
     // Gear stores boost outdoor / court trips and all landmark hops
@@ -243,11 +240,17 @@ export class Simulation {
       kinds.has("landmark") ||
       kinds.has("volleyball") ||
       kinds.has("pickleball") ||
-      kinds.has("dog_park")
+      kinds.has("dog_park") ||
+      kinds.has("gear_store")
     ) {
-      m += this.lifestyle.gear * 0.14;
+      m += gearStores * 0.14;
     }
     return m;
+  }
+
+  private syncLifestyleFromGrid(grid: GridModel): void {
+    this.lifestyle.gear = grid.countByKind("gear_store");
+    this.lifestyle.dogs = grid.countByKind("dog_park");
   }
 
   carStepMs(roundaboutsOnPath: number): number {

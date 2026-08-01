@@ -48,7 +48,7 @@ export class ResultsScene extends Phaser.Scene {
     const ls = data.lifestyle ?? { gear: 0, dogs: 0 };
     const lines = [
       `Hearts left:     ${data.heartsLeft ?? 0}  (lost ${data.heartsLost ?? 0})`,
-      `Population:      ${data.population ?? 0}`,
+      `Population:      ${(data.population ?? 0).toLocaleString()}`,
       `Happiness:       ${data.happiness ?? 0}%  (avg ${Math.round(data.avgHappiness ?? 0)}%, peak ${data.peakHappiness ?? 0}%)`,
       `Cash left:       $${data.money ?? 0}`,
       `Trips served:    ${data.trips ?? 0}`,

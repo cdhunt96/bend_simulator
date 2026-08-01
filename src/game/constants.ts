@@ -20,19 +20,20 @@ export const BREWERY_COST = 160;
 export const DOG_PARK_COST = 130;
 export const PICKLEBALL_COST = 145;
 export const VOLLEYBALL_COST = 145;
-
-/** Lifestyle purchase — gear store (dog shelter removed from shop) */
 export const GEAR_COST = 95;
 export const DOG_COST = 45;
 
-/** Starting residents; grows over the run */
-export const STARTING_POPULATION = 380;
-export const POP_GROWTH_PER_SEC = 1.8;
+/**
+ * Population is city-scale (×100 vs early prototypes).
+ * Related formulas divide by 100× so income / traffic pressure stay playable.
+ */
+export const STARTING_POPULATION = 38_000;
+export const POP_GROWTH_PER_SEC = 180;
 /** Extra growth after the midpoint */
-export const POP_GROWTH_LATE_BONUS = 1.8;
+export const POP_GROWTH_LATE_BONUS = 180;
 
 /** Income from satisfaction each second: pop * (happiness/100) * rate */
-export const SATISFACTION_INCOME_RATE = 0.01;
+export const SATISFACTION_INCOME_RATE = 0.0001;
 /** Small bonus when a trip completes */
 export const TRIP_PAYOUT = 3;
 
@@ -48,8 +49,12 @@ export const LOW_SAT_THRESHOLD = 10;
 export const STARTING_HAPPINESS = 50;
 
 export type TransportTool = "roundabout";
-export type AmenityTool = "brewery" | "dog_park" | "pickleball" | "volleyball";
-export type LifestyleItem = "gear";
+export type AmenityTool =
+  | "brewery"
+  | "dog_park"
+  | "pickleball"
+  | "volleyball"
+  | "gear_store";
 export type BuildTool = TransportTool | AmenityTool;
 
 export type Terrain =
@@ -63,14 +68,16 @@ export type Terrain =
   | "brewery"
   | "dog_park"
   | "pickleball"
-  | "volleyball";
+  | "volleyball"
+  | "gear_store";
 
 export type DestKind =
   | "landmark"
   | "brewery"
   | "dog_park"
   | "pickleball"
-  | "volleyball";
+  | "volleyball"
+  | "gear_store";
 
 export interface DestinationDef {
   id: string;

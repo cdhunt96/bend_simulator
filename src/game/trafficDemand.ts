@@ -29,6 +29,7 @@ const KIND_DEMAND: Record<DestKind, number> = {
   dog_park: 0.4,
   pickleball: 0.35,
   volleyball: 0.35,
+  gear_store: 0.5,
 };
 
 /** Central band ≈ Parkway / 3rd St intensity on the authored map. */
