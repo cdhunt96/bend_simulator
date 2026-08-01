@@ -1,6 +1,5 @@
 import {
   BREWERY_COST,
-  DOG_COST,
   DOG_PARK_COST,
   GEAR_COST,
   PICKLEBALL_COST,
@@ -47,7 +46,7 @@ export const AMENITY_TOOLS: ToolInfo[] = [
   {
     id: "brewery",
     label: "Brewery",
-    shortLabel: "Brew",
+    shortLabel: "Brewery",
     key: "2",
     cost: BREWERY_COST,
     category: "civic",
@@ -56,7 +55,7 @@ export const AMENITY_TOOLS: ToolInfo[] = [
   {
     id: "dog_park",
     label: "Dog Park",
-    shortLabel: "Park",
+    shortLabel: "Dog Park",
     key: "3",
     cost: DOG_PARK_COST,
     category: "civic",
@@ -65,7 +64,7 @@ export const AMENITY_TOOLS: ToolInfo[] = [
   {
     id: "pickleball",
     label: "Pickleball Court",
-    shortLabel: "Pickle",
+    shortLabel: "Pickle\nball",
     key: "4",
     cost: PICKLEBALL_COST,
     category: "civic",
@@ -74,7 +73,7 @@ export const AMENITY_TOOLS: ToolInfo[] = [
   {
     id: "volleyball",
     label: "Volleyball Court",
-    shortLabel: "Volley",
+    shortLabel: "Volleyball",
     key: "5",
     cost: VOLLEYBALL_COST,
     category: "civic",
@@ -91,18 +90,10 @@ export const LIFESTYLE_ITEMS: LifestyleInfo[] = [
   {
     id: "gear",
     label: "Gear Store",
-    shortLabel: "Gear",
+    shortLabel: "Gear\nStore",
     key: "6",
     cost: GEAR_COST,
-    hint: "Trail trips happier",
-  },
-  {
-    id: "dog",
-    label: "Dog Shelter",
-    shortLabel: "Dogs",
-    key: "7",
-    cost: DOG_COST,
-    hint: "Park demand + pups",
+    hint: "Opens a store — happier trails + better trip payouts",
   },
 ];
 

@@ -8,20 +8,21 @@ export const MAP_H = 16;
 export const RUN_SECONDS = 15 * 60;
 
 /** Roads are pre-built — budget goes to roundabouts + amenities */
-export const STARTING_MONEY = 420;
+export const STARTING_MONEY = 360;
 export const ROAD_COST = 8;
-export const ROUNDABOUT_COST = 55;
+export const ROUNDABOUT_COST = 110;
 export const BRIDGE_COST = 25;
 
 /** Bottom toolbar height reserved for touch controls */
 export const TOOLBAR_H = 72;
 
-export const BREWERY_COST = 90;
-export const DOG_PARK_COST = 70;
-export const PICKLEBALL_COST = 75;
-export const VOLLEYBALL_COST = 75;
+export const BREWERY_COST = 160;
+export const DOG_PARK_COST = 130;
+export const PICKLEBALL_COST = 145;
+export const VOLLEYBALL_COST = 145;
 
-export const GEAR_COST = 40;
+/** Lifestyle purchase — gear store (dog shelter removed from shop) */
+export const GEAR_COST = 95;
 export const DOG_COST = 45;
 
 /** Starting residents; grows over the run */
@@ -48,7 +49,7 @@ export const STARTING_HAPPINESS = 50;
 
 export type TransportTool = "roundabout";
 export type AmenityTool = "brewery" | "dog_park" | "pickleball" | "volleyball";
-export type LifestyleItem = "gear" | "dog";
+export type LifestyleItem = "gear";
 export type BuildTool = TransportTool | AmenityTool;
 
 export type Terrain =

@@ -55,7 +55,7 @@ export class ResultsScene extends Phaser.Scene {
       `Breweries:       ${data.breweries ?? 0}`,
       `Dog parks:       ${data.dogParks ?? 0}`,
       `Roundabouts:     ${data.roundabouts ?? 0}  (traffic tools)`,
-      `Purchases:       ${ls.gear} gear store · ${ls.dogs} dog shelter`,
+      `Gear stores:     ${ls.gear}`,
     ].join("\n");
 
     this.add

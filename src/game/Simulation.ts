@@ -1,5 +1,4 @@
 import {
-  DOG_COST,
   GEAR_COST,
   LOW_SAT_HEART_SECONDS,
   LOW_SAT_THRESHOLD,
@@ -38,6 +37,8 @@ export class Simulation {
   lowSatSeconds = 0;
   outOfLives = false;
   activeCars = 0;
+  /** Cars currently blocked waiting to enter the next cell */
+  waitingCars = 0;
   lifestyle: LifestyleState = { gear: 0, dogs: 0 };
   difficulty: DifficultyConfig;
   private elapsed = 0;
@@ -90,9 +91,12 @@ export class Simulation {
       this.difficulty.incomeMul *
       Math.max(0.2, trafficTax);
 
-    // Breweries add a small income bump when connected into the economy
+    // Breweries + gear stores pad the budget when the city is livable
     const breweries = grid.countByKind("brewery");
-    const gained = Math.floor(income * (1 + Math.min(0.2, breweries * 0.04)));
+    const gearBoost = Math.min(0.18, this.lifestyle.gear * 0.04);
+    const gained = Math.floor(
+      income * (1 + Math.min(0.2, breweries * 0.04) + gearBoost),
+    );
     grid.money += gained;
     return gained;
   }
@@ -142,12 +146,20 @@ export class Simulation {
       volley * 3 +
       this.connectedAmenityBonus(grid) * 1.2;
 
-    const lifestyleBoost =
-      Math.min(8, this.lifestyle.gear * 1.5) +
-      Math.min(10, this.lifestyle.dogs * 2 + parks * this.lifestyle.dogs * 0.5);
+    // Gear stores are a clear happiness buy (stacking but capped)
+    const lifestyleBoost = Math.min(16, this.lifestyle.gear * 3.2);
 
+    // Structural traffic pressure (demand vs capacity)
     const congestionHit =
-      this.congestion * 58 * this.difficulty.congestionHappyMul;
+      this.congestion * 34 * this.difficulty.congestionHappyMul;
+
+    // Cars stuck waiting at junctions — felt jam hurts more than abstract %
+    // ~0 wait → 0; 25% waiting → ~12; 50% → ~28; full pileup → ~45+
+    const waitShare =
+      this.waitingCars / Math.max(1, this.activeCars);
+    const waitHit =
+      (waitShare * 42 + Math.min(18, this.waitingCars * 1.4)) *
+      this.difficulty.congestionHappyMul;
 
     let h =
       54 +
@@ -155,6 +167,7 @@ export class Simulation {
       Math.min(24, amenityBoost) +
       lifestyleBoost -
       congestionHit -
+      waitHit -
       unconnectedShare * 12;
 
     this.happiness = Math.round(clamp(0, 100, h));
@@ -175,7 +188,17 @@ export class Simulation {
       1,
       grid.networkCapacity() + this.difficulty.capacityBonus,
     );
-    this.congestion = clamp(0, 1, demand / capacity);
+    const structural = demand / capacity;
+    // Actual queues pull Traffic % up even if capacity math looks fine
+    const waitShare =
+      this.waitingCars / Math.max(1, this.activeCars);
+    const waitPressure =
+      waitShare * 0.85 + Math.min(0.3, this.waitingCars * 0.035);
+    this.congestion = clamp(
+      0,
+      1,
+      Math.max(structural, waitPressure) * 0.55 + structural * 0.45,
+    );
   }
 
   avgHappiness(): number {
@@ -184,11 +207,10 @@ export class Simulation {
   }
 
   buyLifestyle(item: LifestyleItem, grid: GridModel): boolean {
-    const cost = item === "gear" ? GEAR_COST : DOG_COST;
-    if (grid.money < cost) return false;
-    grid.money -= cost;
-    if (item === "gear") this.lifestyle.gear += 1;
-    else this.lifestyle.dogs += 1;
+    if (item !== "gear") return false;
+    if (grid.money < GEAR_COST) return false;
+    grid.money -= GEAR_COST;
+    this.lifestyle.gear += 1;
     this.recomputeHappiness(grid);
     return true;
   }
@@ -216,16 +238,14 @@ export class Simulation {
   tripPayoutMultiplier(a: DestinationDef, b: DestinationDef): number {
     let m = 1;
     const kinds = new Set([a.kind, b.kind]);
+    // Gear stores boost outdoor / court trips and all landmark hops
     if (
-      (kinds.has("landmark") &&
-        (a.id.includes("phils") || b.id.includes("phils"))) ||
+      kinds.has("landmark") ||
       kinds.has("volleyball") ||
-      kinds.has("pickleball")
+      kinds.has("pickleball") ||
+      kinds.has("dog_park")
     ) {
-      m += this.lifestyle.gear * 0.1;
-    }
-    if (kinds.has("dog_park")) {
-      m += this.lifestyle.dogs * 0.12;
+      m += this.lifestyle.gear * 0.14;
     }
     return m;
   }

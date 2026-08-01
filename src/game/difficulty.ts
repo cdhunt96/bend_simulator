@@ -28,7 +28,7 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     trafficDemandMul: 0.75,
     capacityBonus: 4,
     congestionHappyMul: 0.75,
-    moneyBonus: 120,
+    moneyBonus: 160,
   },
   {
     id: "normal",
@@ -39,7 +39,7 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     trafficDemandMul: 1,
     capacityBonus: 2,
     congestionHappyMul: 1,
-    moneyBonus: 0,
+    moneyBonus: 40,
   },
   {
     id: "hard",
@@ -50,7 +50,7 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     trafficDemandMul: 1.2,
     capacityBonus: 0,
     congestionHappyMul: 1.15,
-    moneyBonus: -80,
+    moneyBonus: -40,
   },
 ];
 

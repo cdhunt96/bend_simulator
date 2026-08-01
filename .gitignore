@@ -5,3 +5,4 @@ dist/
 .env
 .env.*
 assets/sources/**/*.zip
+.vercel
