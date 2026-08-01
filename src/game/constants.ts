@@ -7,10 +7,14 @@ export const MAP_H = 16;
 /** Session length (seconds) — 15 minutes */
 export const RUN_SECONDS = 15 * 60;
 
-export const STARTING_MONEY = 560;
+/** Roads are pre-built — budget goes to roundabouts + amenities */
+export const STARTING_MONEY = 420;
 export const ROAD_COST = 8;
 export const ROUNDABOUT_COST = 55;
 export const BRIDGE_COST = 25;
+
+/** Bottom toolbar height reserved for touch controls */
+export const TOOLBAR_H = 72;
 
 export const BREWERY_COST = 90;
 export const DOG_PARK_COST = 70;
@@ -42,7 +46,7 @@ export const LOW_SAT_THRESHOLD = 10;
 /** Opening satisfaction */
 export const STARTING_HAPPINESS = 50;
 
-export type TransportTool = "road" | "roundabout" | "bridge";
+export type TransportTool = "roundabout";
 export type AmenityTool = "brewery" | "dog_park" | "pickleball" | "volleyball";
 export type LifestyleItem = "gear" | "dog";
 export type BuildTool = TransportTool | AmenityTool;
@@ -50,7 +54,6 @@ export type BuildTool = TransportTool | AmenityTool;
 export type Terrain =
   | "grass"
   | "water"
-  | "butte"
   | "road"
   | "roundabout"
   | "bridge"

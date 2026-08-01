@@ -31,14 +31,7 @@ export function createBendTerrain(): Terrain[][] {
     if (grid[y]?.[x] === "grass") grid[y][x] = "water";
   }
 
-  // Pilot Butte — NE hill mass (destination sits at the trailhead south of it)
-  for (let y = 1; y <= 4; y++) {
-    for (let x = 24; x <= 28; x++) {
-      if ((x - 26) * (x - 26) + (y - 2.5) * (y - 2.5) <= 9) {
-        grid[y][x] = "butte";
-      }
-    }
-  }
+  // Note: no orange Pilot Butte hill mass — landmark seed only (real Bend trailhead).
 
   const trees: Array<[number, number]> = [
     [1, 3],
@@ -55,12 +48,88 @@ export function createBendTerrain(): Terrain[][] {
     [28, 12],
     [2, 10],
     [20, 3],
+    [24, 2],
+    [25, 3],
+    [27, 2],
   ];
   for (const [x, y] of trees) {
     if (grid[y]?.[x] === "grass") grid[y][x] = "tree";
   }
 
   return grid;
+}
+
+/**
+ * Static Bend road network — arterials + river bridges connecting landmarks.
+ * Player upgrades flow with roundabouts instead of laying asphalt.
+ */
+export function seedBendRoadNetwork(terrain: Terrain[][]): {
+  roads: number;
+  bridges: number;
+} {
+  let roads = 0;
+  let bridges = 0;
+
+  const set = (x: number, y: number): void => {
+    if (y < 0 || y >= MAP_H || x < 0 || x >= MAP_W) return;
+    const t = terrain[y][x];
+    if (t === "water") {
+      terrain[y][x] = "bridge";
+      bridges += 1;
+    } else if (t === "grass" || t === "tree") {
+      terrain[y][x] = "road";
+      roads += 1;
+    }
+  };
+
+  const hLine = (y: number, x0: number, x1: number): void => {
+    const a = Math.min(x0, x1);
+    const b = Math.max(x0, x1);
+    for (let x = a; x <= b; x++) set(x, y);
+  };
+
+  const vLine = (x: number, y0: number, y1: number): void => {
+    const a = Math.min(y0, y1);
+    const b = Math.max(y0, y1);
+    for (let y = a; y <= b; y++) set(x, y);
+  };
+
+  // West N–S spine (Century / trails side)
+  vLine(4, 1, 14);
+  // East Parkway corridor
+  vLine(18, 1, 13);
+  // Secondary east arterial (3rd St vibe)
+  vLine(16, 4, 12);
+
+  // East–west corridors with Deschutes bridges
+  hLine(2, 2, 21); // north — Shevlin / Riley / Pine Nursery
+  hLine(7, 4, 22); // mid — Pavilion / Amphitheater / Drake / Pilot Butte
+  hLine(11, 3, 26); // south — Phil's / Old Mill / Museum
+
+  // Landmark spurs
+  vLine(2, 1, 2); // Shevlin Park
+  hLine(4, 4, 4); // NW Crossing (on west spine)
+  vLine(5, 7, 7); // Pavilion
+  vLine(3, 11, 11); // Phil's Trail
+  hLine(14, 1, 4); // Mt. Bachelor
+  vLine(10, 7, 8); // Amphitheater
+  vLine(14, 1, 2); // Riley Ranch
+  // Drake Park sits on mid corridor (14,7)
+  // Downtown on Parkway (18,5)
+  hLine(8, 16, 18); // Box Factory
+  vLine(17, 8, 8);
+  vLine(15, 11, 11); // Old Mill
+  hLine(6, 18, 22); // Pilot Butte trailhead
+  vLine(22, 6, 6);
+  vLine(21, 1, 2); // Pine Nursery
+  hLine(13, 18, 26); // Museum connector
+  vLine(26, 11, 13); // High Desert Museum
+
+  // Downtown ↔ Old Mill diagonal-ish connectors
+  hLine(5, 16, 18);
+  vLine(16, 5, 8);
+
+  return { roads, bridges };
 }
 
 /**

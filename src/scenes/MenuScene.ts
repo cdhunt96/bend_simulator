@@ -50,11 +50,12 @@ export class MenuScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     const blurb = [
-      "Connect Bend landmarks. Keep traffic flowing with roundabouts.",
+      "Bend's roads are already built. Place roundabouts as traffic grows.",
+      "Add breweries, parks, and courts to keep residents happy.",
       `Start with ${STARTING_HEARTS} hearts — lose one each minute satisfaction is under 10%.`,
       "",
       `Timer: ${Math.round(RUN_SECONDS / 60)} minutes`,
-      "Keys: 1–3 transport  ·  4–7 civic  ·  8 gear store  ·  9 dog shelter",
+      "Tap tools below in-game  ·  drag to pan  ·  pinch / ± zoom",
     ].join("\n");
 
     this.add
@@ -75,13 +76,14 @@ export class MenuScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    const gap = 150;
+    const gap = Math.min(150, width * 0.3);
+    const btnW = Math.min(130, width * 0.28);
     const startX = width / 2 - gap;
     DIFFICULTIES.forEach((d, i) => {
       const x = startX + i * gap;
       const y = height * 0.56;
       const box = this.add
-        .rectangle(x, y, 130, 40, 0x2a3a4a)
+        .rectangle(x, y, btnW, 44, 0x2a3a4a)
         .setStrokeStyle(2, 0x5a6a5c)
         .setInteractive({ useHandCursor: true });
       const label = this.add
@@ -113,8 +115,9 @@ export class MenuScene extends Phaser.Scene {
 
     const bx = width / 2;
     const by = height * 0.78;
+    const startW = Math.min(320, width - 40);
     const hit = this.add
-      .rectangle(bx, by, 320, 52, 0x7ec8a3)
+      .rectangle(bx, by, startW, 52, 0x7ec8a3)
       .setInteractive({ useHandCursor: true });
 
     const startLabel = this.add
@@ -139,11 +142,16 @@ export class MenuScene extends Phaser.Scene {
     this.input.keyboard?.on("keydown-RIGHT", () => this.nudgeDiff(1));
 
     this.add
-      .text(width / 2, height * 0.9, "← → change difficulty  ·  Enter / Space start", {
-        fontFamily: "monospace",
-        fontSize: "12px",
-        color: "#7a8a7c",
-      })
+      .text(
+        width / 2,
+        height * 0.9,
+        "Tap a difficulty  ·  Tap Start (or Enter / Space)",
+        {
+          fontFamily: "monospace",
+          fontSize: "12px",
+          color: "#7a8a7c",
+        },
+      )
       .setOrigin(0.5);
   }
 
