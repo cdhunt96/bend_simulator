@@ -31,31 +31,30 @@ export function createBendTerrain(): Terrain[][] {
     if (grid[y]?.[x] === "grass") grid[y][x] = "water";
   }
 
-  // Pilot Butte — NE hill mass
-  for (let y = 1; y <= 5; y++) {
-    for (let x = 23; x <= 28; x++) {
-      if ((x - 25.5) * (x - 25.5) + (y - 3) * (y - 3) <= 12) {
+  // Pilot Butte — NE hill mass (destination sits at the trailhead south of it)
+  for (let y = 1; y <= 4; y++) {
+    for (let x = 24; x <= 28; x++) {
+      if ((x - 26) * (x - 26) + (y - 2.5) * (y - 2.5) <= 9) {
         grid[y][x] = "butte";
       }
     }
   }
 
   const trees: Array<[number, number]> = [
-    [1, 2],
-    [2, 5],
-    [3, 9],
-    [4, 3],
-    [5, 12],
-    [6, 7],
+    [1, 3],
+    [2, 6],
+    [4, 2],
+    [5, 13],
+    [6, 9],
     [7, 14],
-    [8, 11],
-    [16, 1],
-    [18, 13],
-    [21, 14],
-    [27, 10],
-    [28, 13],
-    [2, 14],
-    [19, 3],
+    [8, 5],
+    [16, 3],
+    [19, 14],
+    [21, 12],
+    [27, 9],
+    [28, 12],
+    [2, 10],
+    [20, 3],
   ];
   for (const [x, y] of trees) {
     if (grid[y]?.[x] === "grass") grid[y][x] = "tree";
@@ -64,15 +63,69 @@ export function createBendTerrain(): Terrain[][] {
   return grid;
 }
 
-/** Landmark seeds — named Bend destinations. */
+/**
+ * Landmark seeds from the Bend reference map — residents trip between these.
+ * Positions are relative to the river spine (west = trails, east = town/butte).
+ */
 export const DESTINATIONS: DestinationDef[] = [
+  // Northwest / west outdoors
   {
-    id: "downtown",
-    name: "Downtown",
-    x: 18,
-    y: 6,
+    id: "shevlin-park",
+    name: "Shevlin Park",
+    x: 2,
+    y: 1,
     kind: "landmark",
-    building: "building_a",
+    building: "lm_shevlin",
+  },
+  {
+    id: "nw-crossing",
+    name: "NW Crossing",
+    x: 4,
+    y: 4,
+    kind: "landmark",
+    building: "lm_nw_crossing",
+  },
+  {
+    id: "pavilion",
+    name: "Pavilion",
+    x: 5,
+    y: 7,
+    kind: "landmark",
+    building: "lm_pavilion",
+  },
+  {
+    id: "phils-trailhead",
+    name: "Phil's Trail",
+    x: 3,
+    y: 11,
+    kind: "landmark",
+    building: "lm_phils",
+  },
+  {
+    id: "mt-bachelor",
+    name: "Mt. Bachelor",
+    x: 1,
+    y: 14,
+    kind: "landmark",
+    building: "lm_bachelor",
+  },
+
+  // River corridor
+  {
+    id: "riley-ranch",
+    name: "Riley Ranch",
+    x: 14,
+    y: 1,
+    kind: "landmark",
+    building: "lm_riley",
+  },
+  {
+    id: "amphitheater",
+    name: "Amphitheater",
+    x: 10,
+    y: 8,
+    kind: "landmark",
+    building: "lm_amphitheater",
   },
   {
     id: "drake-park",
@@ -80,7 +133,7 @@ export const DESTINATIONS: DestinationDef[] = [
     x: 14,
     y: 7,
     kind: "landmark",
-    building: "building_b",
+    building: "lm_drake",
   },
   {
     id: "old-mill",
@@ -88,20 +141,54 @@ export const DESTINATIONS: DestinationDef[] = [
     x: 15,
     y: 11,
     kind: "landmark",
-    building: "building_c",
+    building: "lm_old_mill",
+  },
+
+  // East town / butte
+  {
+    id: "pine-nursery",
+    name: "Pine Nursery",
+    x: 21,
+    y: 1,
+    kind: "landmark",
+    building: "lm_pine_nursery",
   },
   {
-    id: "phils-trailhead",
-    name: "Phil's Trailhead",
-    x: 3,
-    y: 12,
+    id: "pilot-butte",
+    name: "Pilot Butte",
+    x: 22,
+    y: 6,
     kind: "landmark",
-    building: "building_d",
+    building: "lm_pilot_butte",
+  },
+  {
+    id: "downtown",
+    name: "Downtown",
+    x: 18,
+    y: 5,
+    kind: "landmark",
+    building: "lm_downtown",
+  },
+  {
+    id: "box-factory",
+    name: "Box Factory",
+    x: 17,
+    y: 8,
+    kind: "landmark",
+    building: "lm_box_factory",
+  },
+  {
+    id: "high-desert-museum",
+    name: "HD Museum",
+    x: 26,
+    y: 13,
+    kind: "landmark",
+    building: "lm_museum",
   },
 ];
 
-export function gradeFor(avgHappiness: number, softFailed: boolean): string {
-  if (softFailed) return "F";
+export function gradeFor(avgHappiness: number, outOfLives: boolean): string {
+  if (outOfLives) return "F";
   if (avgHappiness >= 80) return "A";
   if (avgHappiness >= 68) return "B";
   if (avgHappiness >= 55) return "C";
@@ -114,13 +201,13 @@ export function nicknameFor(
   population: number,
   trips: number,
   lifestyle: LifestyleState,
-  softFailed: boolean,
+  outOfLives: boolean,
 ): string {
-  if (softFailed) return "Recall Election Incoming";
-  if (happiness >= 78 && lifestyle.dogs >= 2 && lifestyle.ipa >= 2)
+  if (outOfLives) return "Out of Hearts — Pack It In";
+  if (happiness >= 78 && lifestyle.dogs >= 2 && lifestyle.gear >= 2)
     return "Livability Legend";
   if (happiness >= 70 && population >= 1200) return "Keep Bend Weird (and Moving)";
-  if (lifestyle.ipa >= 4) return "Hoppy Mayor";
+  if (lifestyle.gear >= 4) return "Trail Town Mayor";
   if (lifestyle.dogs >= 3) return "Dog Town Czar";
   if (happiness >= 60 && trips >= 40) return "Almost a Local";
   if (happiness < 30) return "Still Stuck on Greenwood";

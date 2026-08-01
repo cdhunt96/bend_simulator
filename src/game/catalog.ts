@@ -4,7 +4,6 @@ import {
   DOG_COST,
   DOG_PARK_COST,
   GEAR_COST,
-  IPA_COST,
   PICKLEBALL_COST,
   ROAD_COST,
   ROUNDABOUT_COST,
@@ -47,7 +46,7 @@ export const TRANSPORT_TOOLS: ToolInfo[] = [
     key: "2",
     cost: ROUNDABOUT_COST,
     category: "transport",
-    hint: "Cut wait / boost flow",
+    hint: "Best on 3–4 way junctions",
   },
   {
     id: "bridge",
@@ -78,7 +77,7 @@ export const AMENITY_TOOLS: ToolInfo[] = [
   },
   {
     id: "pickleball",
-    label: "Pickleball",
+    label: "Pickleball Court",
     key: "6",
     cost: PICKLEBALL_COST,
     category: "civic",
@@ -86,7 +85,7 @@ export const AMENITY_TOOLS: ToolInfo[] = [
   },
   {
     id: "volleyball",
-    label: "Volleyball",
+    label: "Volleyball Court",
     key: "7",
     cost: VOLLEYBALL_COST,
     category: "civic",
@@ -102,22 +101,15 @@ export const ALL_BUILD_TOOLS: ToolInfo[] = [
 export const LIFESTYLE_ITEMS: LifestyleInfo[] = [
   {
     id: "gear",
-    label: "Outdoor Gear",
-    key: "Q",
+    label: "Gear Store",
+    key: "8",
     cost: GEAR_COST,
     hint: "Trail trips happier",
   },
   {
-    id: "ipa",
-    label: "IPA Pack",
-    key: "W",
-    cost: IPA_COST,
-    hint: "Brewery income up",
-  },
-  {
     id: "dog",
-    label: "Dog",
-    key: "E",
+    label: "Dog Shelter",
+    key: "9",
     cost: DOG_COST,
     hint: "Park demand + pups",
   },
@@ -143,8 +135,8 @@ export function amenityLabel(tool: AmenityTool): string {
     case "dog_park":
       return "Dog Park";
     case "pickleball":
-      return "Pickleball";
+      return "Pickleball Court";
     case "volleyball":
-      return "Volleyball";
+      return "Volleyball Court";
   }
 }

@@ -1,70 +1,123 @@
 import Phaser from "phaser";
-import {
-  BRIDGE_COST,
-  ROAD_COST,
-  ROUNDABOUT_COST,
-  RUN_SECONDS,
-} from "../game/constants";
+import { RUN_SECONDS, STARTING_HEARTS } from "../game/constants";
+import { DIFFICULTIES, type DifficultyId } from "../game/difficulty";
 
 export class MenuScene extends Phaser.Scene {
+  private difficulty: DifficultyId = "normal";
+  private diffButtons: Array<{
+    id: DifficultyId;
+    box: Phaser.GameObjects.Rectangle;
+    label: Phaser.GameObjects.Text;
+  }> = [];
+  private diffBlurb!: Phaser.GameObjects.Text;
+
   constructor() {
     super("Menu");
   }
 
   create(): void {
     const { width, height } = this.cameras.main;
+    this.difficulty = "normal";
+    this.diffButtons = [];
 
     this.add.rectangle(0, 0, width, height, 0x1a2330).setOrigin(0);
     this.add
-      .rectangle(width * 0.35, 0, 48, height, 0x3a7ca5, 0.35)
+      .rectangle(width * 0.32, 0, 52, height, 0x3a7ca5, 0.35)
       .setOrigin(0.5, 0);
 
     this.add
-      .text(width / 2, height * 0.14, "BEND CITY PLANNING", {
+      .text(width / 2, height * 0.08, "BEND CITY PLANNING", {
         fontFamily: "Georgia, serif",
-        fontSize: "38px",
+        fontSize: "34px",
         color: "#f4f7f2",
       })
       .setOrigin(0.5);
 
     this.add
-      .text(width / 2, height * 0.23, "Simulator — Milestone 1", {
+      .text(width / 2, height * 0.145, "Simulator", {
         fontFamily: "monospace",
         fontSize: "14px",
         color: "#9bb0a0",
       })
       .setOrigin(0.5);
 
-    const blurb = [
-      "Bend starts quiet. Population grows. Traffic follows.",
-      "Connect Downtown, Drake Park, Old Mill, and Phil's Trailhead.",
-      "Keep residents happy — satisfaction pays the bills.",
-      "Roundabouts are a traffic tool, not the score.",
-      "",
-      `Road $${ROAD_COST}  ·  Roundabout $${ROUNDABOUT_COST}  ·  Bridge $${BRIDGE_COST}`,
-      `Timer: ${Math.round(RUN_SECONDS / 60)} minutes`,
-      "",
-      "Keys: 1 Road · 2 Roundabout · 3 Bridge",
-      "Click / drag to build",
-    ].join("\n");
-
     this.add
-      .text(width / 2, height * 0.48, blurb, {
+      .text(width / 2, height * 0.185, "version 1.1", {
         fontFamily: "monospace",
-        fontSize: "14px",
-        color: "#d5e0d6",
-        align: "center",
-        lineSpacing: 5,
+        fontSize: "12px",
+        color: "#7a8a7c",
       })
       .setOrigin(0.5);
 
+    const blurb = [
+      "Connect Bend landmarks. Keep traffic flowing with roundabouts.",
+      `Start with ${STARTING_HEARTS} hearts — lose one each minute satisfaction is under 10%.`,
+      "",
+      `Timer: ${Math.round(RUN_SECONDS / 60)} minutes`,
+      "Keys: 1–3 transport  ·  4–7 civic  ·  8 gear store  ·  9 dog shelter",
+    ].join("\n");
+
+    this.add
+      .text(width / 2, height * 0.34, blurb, {
+        fontFamily: "monospace",
+        fontSize: "12px",
+        color: "#d5e0d6",
+        align: "center",
+        lineSpacing: 4,
+      })
+      .setOrigin(0.5);
+
+    this.add
+      .text(width / 2, height * 0.48, "DIFFICULTY", {
+        fontFamily: "monospace",
+        fontSize: "13px",
+        color: "#9bb0a0",
+      })
+      .setOrigin(0.5);
+
+    const gap = 150;
+    const startX = width / 2 - gap;
+    DIFFICULTIES.forEach((d, i) => {
+      const x = startX + i * gap;
+      const y = height * 0.56;
+      const box = this.add
+        .rectangle(x, y, 130, 40, 0x2a3a4a)
+        .setStrokeStyle(2, 0x5a6a5c)
+        .setInteractive({ useHandCursor: true });
+      const label = this.add
+        .text(x, y, d.label, {
+          fontFamily: "monospace",
+          fontSize: "16px",
+          color: "#e8f0e8",
+        })
+        .setOrigin(0.5);
+
+      const pick = () => {
+        this.difficulty = d.id;
+        this.refreshDiffButtons();
+      };
+      box.on("pointerdown", pick);
+      label.setInteractive({ useHandCursor: true }).on("pointerdown", pick);
+      this.diffButtons.push({ id: d.id, box, label });
+    });
+
+    this.diffBlurb = this.add
+      .text(width / 2, height * 0.64, "", {
+        fontFamily: "monospace",
+        fontSize: "12px",
+        color: "#b8c8ba",
+      })
+      .setOrigin(0.5);
+
+    this.refreshDiffButtons();
+
     const bx = width / 2;
-    const by = height * 0.8;
+    const by = height * 0.78;
     const hit = this.add
-      .rectangle(bx, by, 320, 56, 0x7ec8a3)
+      .rectangle(bx, by, 320, 52, 0x7ec8a3)
       .setInteractive({ useHandCursor: true });
 
-    const label = this.add
+    const startLabel = this.add
       .text(bx, by, "START PLANNING", {
         fontFamily: "monospace",
         fontSize: "20px",
@@ -72,21 +125,43 @@ export class MenuScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    const start = () => this.scene.start("Play");
+    const start = () =>
+      this.scene.start("Play", { difficulty: this.difficulty });
     hit.on("pointerover", () => hit.setFillStyle(0x9ee0bb));
     hit.on("pointerout", () => hit.setFillStyle(0x7ec8a3));
     hit.on("pointerdown", start);
-    label.setInteractive({ useHandCursor: true }).on("pointerdown", start);
+    startLabel.setInteractive({ useHandCursor: true }).on("pointerdown", start);
 
     this.input.keyboard?.once("keydown-ENTER", start);
     this.input.keyboard?.once("keydown-SPACE", start);
 
+    this.input.keyboard?.on("keydown-LEFT", () => this.nudgeDiff(-1));
+    this.input.keyboard?.on("keydown-RIGHT", () => this.nudgeDiff(1));
+
     this.add
-      .text(width / 2, height * 0.9, "or press Enter / Space", {
+      .text(width / 2, height * 0.9, "← → change difficulty  ·  Enter / Space start", {
         fontFamily: "monospace",
         fontSize: "12px",
         color: "#7a8a7c",
       })
       .setOrigin(0.5);
+  }
+
+  private nudgeDiff(dir: number): void {
+    const idx = DIFFICULTIES.findIndex((d) => d.id === this.difficulty);
+    const next = (idx + dir + DIFFICULTIES.length) % DIFFICULTIES.length;
+    this.difficulty = DIFFICULTIES[next].id;
+    this.refreshDiffButtons();
+  }
+
+  private refreshDiffButtons(): void {
+    for (const b of this.diffButtons) {
+      const selected = b.id === this.difficulty;
+      b.box.setFillStyle(selected ? 0x7ec8a3 : 0x2a3a4a);
+      b.box.setStrokeStyle(2, selected ? 0x9ee0bb : 0x5a6a5c);
+      b.label.setColor(selected ? "#1a2330" : "#e8f0e8");
+    }
+    const cfg = DIFFICULTIES.find((d) => d.id === this.difficulty)!;
+    this.diffBlurb.setText(cfg.blurb);
   }
 }

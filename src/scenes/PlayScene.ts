@@ -1,20 +1,55 @@
 import Phaser from "phaser";
-import { nicknameFor } from "../game/BendMap";
+import { gradeFor, nicknameFor } from "../game/BendMap";
 import {
+  ALL_BUILD_TOOLS,
+  LIFESTYLE_ITEMS,
+  isAmenityTool,
+} from "../game/catalog";
+import {
+  LOW_SAT_THRESHOLD,
   MAP_H,
   MAP_W,
   RUN_SECONDS,
   SCALE,
+  STARTING_HAPPINESS,
   STARTING_MONEY,
   TILE,
   TRIP_INTERVAL_MS,
   TRIP_PAYOUT,
   type BuildTool,
+  type LifestyleItem,
   type RunResult,
   type Terrain,
 } from "../game/constants";
+import type { DifficultyId } from "../game/difficulty";
 import { GridModel } from "../game/GridModel";
+import {
+  isIntersection,
+  roadArmCount,
+  roadTextureKey,
+  roundaboutCapacityBonus,
+} from "../game/RoadTiles";
 import { Simulation } from "../game/Simulation";
+import {
+  TrafficController,
+  dirFromDelta,
+} from "../game/TrafficController";
+import {
+  connectedDemandLoad,
+  pickWeightedPairs,
+  roundaboutFeedbackMessage,
+} from "../game/trafficDemand";
+
+const CAR_KEYS = [
+  "traffic_car_0",
+  "traffic_car_1",
+  "traffic_car_2",
+  "traffic_car_3",
+  "traffic_car_4",
+  "traffic_car_5",
+  "traffic_car_6",
+  "traffic_car_7",
+] as const;
 
 export class PlayScene extends Phaser.Scene {
   grid!: GridModel;
@@ -29,28 +64,41 @@ export class PlayScene extends Phaser.Scene {
   private hudTraffic!: Phaser.GameObjects.Text;
   private hudTimer!: Phaser.GameObjects.Text;
   private hudTool!: Phaser.GameObjects.Text;
+  private hudHearts!: Phaser.GameObjects.Text;
+  private hudLife!: Phaser.GameObjects.Text;
   private hover!: Phaser.GameObjects.Rectangle;
   private costLabel!: Phaser.GameObjects.Text;
   private toast!: Phaser.GameObjects.Text;
   private secondsLeft = RUN_SECONDS;
   private painting = false;
   private ended = false;
+  private prevHearts = 10;
   private worldRoot!: Phaser.GameObjects.Container;
   private readonly cell = TILE * SCALE;
+  private dogSprites: Phaser.GameObjects.Image[] = [];
+  private traffic = new TrafficController();
 
   constructor() {
     super("Play");
   }
 
-  create(): void {
+  create(data?: { difficulty?: DifficultyId }): void {
     this.ended = false;
     this.secondsLeft = RUN_SECONDS;
     this.tool = "road";
-    this.grid = new GridModel(STARTING_MONEY);
-    this.sim = new Simulation();
+    this.traffic.reset();
+    const difficulty = data?.difficulty ?? "normal";
+    this.sim = new Simulation(difficulty);
+    const money = Math.max(
+      80,
+      STARTING_MONEY + this.sim.difficulty.moneyBonus,
+    );
+    this.grid = new GridModel(money);
     this.destLabels = [];
     this.tileSprites = [];
     this.overlaySprites = [];
+    this.dogSprites = [];
+    this.prevHearts = this.sim.hearts;
 
     this.input.removeAllListeners();
     this.input.keyboard?.removeAllListeners();
@@ -59,13 +107,16 @@ export class PlayScene extends Phaser.Scene {
     this.cameras.main.setBackgroundColor(0x1a2330);
     this.worldRoot = this.add.container(
       Math.max(8, (this.scale.width - worldW) / 2),
-      56,
+      58,
     );
 
     this.buildTileLayer();
-    this.drawDestinations();
+    this.redrawDestinationLabels();
     this.seedStarterRoads();
-    this.sim.recomputeHappiness(this.grid);
+    // Opening satisfaction is always 50% — first tick recomputes from systems.
+    this.sim.happiness = STARTING_HAPPINESS;
+    this.sim.peakHappiness = STARTING_HAPPINESS;
+    this.sim.recomputeTraffic(this.grid);
 
     this.hover = this.add
       .rectangle(0, 0, this.cell, this.cell, 0xffffff, 0.25)
@@ -99,17 +150,27 @@ export class PlayScene extends Phaser.Scene {
       callback: () => this.resolveTrips(),
     });
 
-    this.showToast("Connect landmarks — keep people happy as Bend grows");
+    this.time.addEvent({
+      delay: 2200,
+      loop: true,
+      callback: () => this.wanderDogs(),
+    });
+
+    this.showToast(
+      `${this.sim.difficulty.label}: keep satisfaction ≥${LOW_SAT_THRESHOLD}% or lose hearts`,
+    );
   }
 
-  /** Free starter tiles from Downtown so roads are obvious immediately. */
   private seedStarterRoads(): void {
     const downtown = this.grid.destinations.find((d) => d.id === "downtown");
     if (!downtown) return;
+    // Stub network near Downtown → Box Factory so the first trips are obvious
     const seeds: Array<[number, number]> = [
       [downtown.x - 1, downtown.y],
-      [downtown.x - 2, downtown.y],
-      [downtown.x - 3, downtown.y],
+      [downtown.x - 1, downtown.y + 1],
+      [downtown.x - 1, downtown.y + 2],
+      [downtown.x - 1, downtown.y + 3],
+      [downtown.x, downtown.y + 1],
     ];
     for (const [x, y] of seeds) {
       if (!this.grid.inBounds(x, y)) continue;
@@ -117,16 +178,26 @@ export class PlayScene extends Phaser.Scene {
       if (t !== "grass" && t !== "tree") continue;
       this.grid.terrain[y][x] = "road";
       this.grid.roadsBuilt += 1;
-      this.redrawTile(x, y);
+    }
+    for (const [x, y] of seeds) {
+      if (!this.grid.inBounds(x, y)) continue;
+      if (this.grid.terrain[y][x] === "road") {
+        this.redrawTile(x, y);
+        this.refreshRoadNeighbors(x, y);
+      }
     }
   }
 
-  private baseTexture(terrain: Terrain): string {
+  private baseTexture(terrain: Terrain, x = 0, y = 0): string {
     if (terrain === "water") return "water";
     if (terrain === "butte") return "butte";
-    if (terrain === "road") return "road";
-    if (terrain === "roundabout") return "roundabout";
-    if (terrain === "bridge") return "bridge";
+    if (terrain === "road" || terrain === "bridge" || terrain === "roundabout") {
+      return roadTextureKey(this.grid, x, y);
+    }
+    if (terrain === "brewery") return "brewery";
+    if (terrain === "dog_park") return "dog_park";
+    if (terrain === "pickleball") return "pickleball";
+    if (terrain === "volleyball") return "volleyball";
     return "grass";
   }
 
@@ -148,7 +219,7 @@ export class PlayScene extends Phaser.Scene {
       for (let x = 0; x < MAP_W; x++) {
         const terrain = this.grid.terrain[y][x];
         const img = this.add
-          .image(x * this.cell, y * this.cell, this.baseTexture(terrain))
+          .image(x * this.cell, y * this.cell, this.baseTexture(terrain, x, y))
           .setOrigin(0)
           .setScale(SCALE);
         this.worldRoot.add(img);
@@ -171,15 +242,17 @@ export class PlayScene extends Phaser.Scene {
     }
   }
 
-  private drawDestinations(): void {
+  private redrawDestinationLabels(): void {
+    for (const l of this.destLabels) l.destroy();
+    this.destLabels = [];
     for (const d of this.grid.destinations) {
       const label = this.add
-        .text(d.x * this.cell + this.cell / 2, d.y * this.cell - 2, d.name, {
+        .text(d.x * this.cell + this.cell / 2, d.y * this.cell - 1, d.name, {
           fontFamily: "monospace",
-          fontSize: "10px",
+          fontSize: "9px",
           color: "#fff8e7",
           backgroundColor: "#1a2330cc",
-          padding: { x: 3, y: 1 },
+          padding: { x: 2, y: 1 },
         })
         .setOrigin(0.5, 1);
       this.worldRoot.add(label);
@@ -190,41 +263,45 @@ export class PlayScene extends Phaser.Scene {
   private buildHud(): void {
     const style = {
       fontFamily: "monospace",
-      fontSize: "13px",
+      fontSize: "12px",
       color: "#e8f0e8",
     } as const;
 
-    this.add.rectangle(0, 0, this.scale.width, 48, 0x101820, 0.95).setOrigin(0);
+    this.add.rectangle(0, 0, this.scale.width, 52, 0x101820, 0.95).setOrigin(0);
 
-    this.hudMoney = this.add.text(12, 8, "", style);
-    this.hudPop = this.add.text(110, 8, "", style);
-    this.hudHappy = this.add.text(250, 8, "", {
-      ...style,
-      color: "#7ec8a3",
+    this.hudHearts = this.add.text(10, 4, "", {
+      fontFamily: "monospace",
+      fontSize: "14px",
+      color: "#e07070",
     });
-    this.hudTraffic = this.add.text(400, 8, "", {
+    this.hudMoney = this.add.text(200, 6, "", style);
+    this.hudPop = this.add.text(270, 6, "", style);
+    this.hudHappy = this.add.text(370, 6, "", { ...style, color: "#7ec8a3" });
+    this.hudTraffic = this.add.text(480, 6, "", { ...style, color: "#e0b070" });
+    this.hudTimer = this.add.text(10, 28, "", style);
+    this.hudTool = this.add.text(120, 28, "", style);
+    this.hudLife = this.add.text(280, 28, "", {
       ...style,
-      color: "#e0b070",
+      fontSize: "11px",
+      color: "#b8c8ba",
     });
-    this.hudTimer = this.add.text(560, 8, "", style);
-    this.hudTool = this.add.text(680, 8, "", style);
 
     this.add
       .text(
-        12,
-        this.scale.height - 26,
-        "1 Road  2 Roundabout  3 Bridge  ·  Drag to paint  ·  Esc ends run",
+        10,
+        this.scale.height - 22,
+        "1-3 roads  4 Brewery  5 Dog Park  6 Pickleball Court  7 Volleyball Court  8 Gear Store  9 Dog Shelter  ·  Esc end",
         {
           fontFamily: "monospace",
-          fontSize: "12px",
+          fontSize: "10px",
           color: "#8a9a8c",
         },
       );
 
     this.toast = this.add
-      .text(this.scale.width / 2, 64, "", {
+      .text(this.scale.width / 2, 58, "", {
         fontFamily: "monospace",
-        fontSize: "14px",
+        fontSize: "13px",
         color: "#fff8e7",
         backgroundColor: "#1a2330dd",
         padding: { x: 10, y: 6 },
@@ -239,38 +316,43 @@ export class PlayScene extends Phaser.Scene {
   refreshHud(): void {
     const m = Math.floor(this.secondsLeft / 60);
     const s = this.secondsLeft % 60;
+    this.hudHearts.setText(this.sim.heartsDisplay());
     this.hudMoney.setText(`$${this.grid.money}`);
     this.hudPop.setText(`Pop ${this.sim.population}`);
     this.hudHappy.setText(`Happy ${this.sim.happiness}%`);
-    const trafficLabel =
-      this.sim.congestion < 0.25
-        ? "Traffic chill"
-        : this.sim.congestion < 0.55
-          ? "Traffic busy"
-          : "Traffic jammed";
-    this.hudTraffic.setText(trafficLabel);
-    this.hudTimer.setText(`Time ${m}:${s.toString().padStart(2, "0")}`);
-    const toolLabel =
-      this.tool === "road"
-        ? "1 Road"
-        : this.tool === "roundabout"
-          ? "2 Roundabout"
-          : "3 Bridge";
-    this.hudTool.setText(toolLabel);
+    this.hudTraffic.setText(
+      `${this.sim.trafficLabel()} · ${this.sim.activeCars} cars`,
+    );
+    const heartEta = this.sim.secondsToHeartLoss();
+    const heartWarn =
+      heartEta !== null ? `  ·  ♥ in ${heartEta}s` : "";
+    this.hudTimer.setText(
+      `Time ${m}:${s.toString().padStart(2, "0")}${heartWarn}`,
+    );
+
+    const info = ALL_BUILD_TOOLS.find((t) => t.id === this.tool);
+    this.hudTool.setText(info ? `${info.key}:${info.label}` : this.tool);
+
+    const L = this.sim.lifestyle;
+    this.hudLife.setText(
+      `${this.sim.difficulty.label}  ·  Gear store ${L.gear}  ·  Breweries ${this.grid.countByKind("brewery")}  ·  Dog parks ${this.grid.countByKind("dog_park")}`,
+    );
 
     this.hudHappy.setColor(
-      this.sim.happiness >= 55
+      this.sim.happiness >= 50
         ? "#7ec8a3"
-        : this.sim.happiness >= 35
+        : this.sim.happiness >= LOW_SAT_THRESHOLD
           ? "#e0b070"
           : "#e07070",
     );
     this.hudTraffic.setColor(
       this.sim.congestion < 0.25
         ? "#7ec8a3"
-        : this.sim.congestion < 0.55
+        : this.sim.congestion < 0.5
           ? "#e0b070"
-          : "#e07070",
+          : this.sim.congestion < 0.75
+            ? "#e09050"
+            : "#e07070",
     );
   }
 
@@ -281,27 +363,41 @@ export class PlayScene extends Phaser.Scene {
     this.tweens.add({
       targets: this.toast,
       alpha: 0,
-      delay: 1800,
+      delay: 1700,
       duration: 400,
     });
   }
 
   private bindInput(): void {
-    this.input.keyboard?.on("keydown-ONE", () => {
-      this.tool = "road";
+    const setTool = (tool: BuildTool, msg: string) => {
+      this.tool = tool;
       this.refreshHud();
-      this.showToast("Road tool");
-    });
-    this.input.keyboard?.on("keydown-TWO", () => {
-      this.tool = "roundabout";
-      this.refreshHud();
-      this.showToast("Roundabout — cuts wait at busy junctions");
-    });
-    this.input.keyboard?.on("keydown-THREE", () => {
-      this.tool = "bridge";
-      this.refreshHud();
-      this.showToast("Bridge tool");
-    });
+      this.showToast(msg);
+    };
+
+    this.input.keyboard?.on("keydown-ONE", () =>
+      setTool("road", "Road — connect the city"),
+    );
+    this.input.keyboard?.on("keydown-TWO", () =>
+      setTool("roundabout", "Roundabout — best on busy 3–4 way junctions"),
+    );
+    this.input.keyboard?.on("keydown-THREE", () =>
+      setTool("bridge", "Bridge — cross the Deschutes"),
+    );
+    this.input.keyboard?.on("keydown-FOUR", () =>
+      setTool("brewery", "Brewery — happiness + trips"),
+    );
+    this.input.keyboard?.on("keydown-FIVE", () =>
+      setTool("dog_park", "Dog Park — parks for pups"),
+    );
+    this.input.keyboard?.on("keydown-SIX", () =>
+      setTool("pickleball", "Pickleball court"),
+    );
+    this.input.keyboard?.on("keydown-SEVEN", () =>
+      setTool("volleyball", "Volleyball court"),
+    );
+    this.input.keyboard?.on("keydown-EIGHT", () => this.buyLifestyle("gear"));
+    this.input.keyboard?.on("keydown-NINE", () => this.buyLifestyle("dog"));
     this.input.keyboard?.on("keydown-ESC", () => this.endRun());
 
     this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
@@ -314,11 +410,62 @@ export class PlayScene extends Phaser.Scene {
     });
     this.input.on("pointermove", (p: Phaser.Input.Pointer) => {
       this.updateHover(p);
-      if (this.painting) this.tryPlaceAtPointer(p);
+      if (this.painting && !isAmenityTool(this.tool)) {
+        this.tryPlaceAtPointer(p);
+      }
     });
   }
 
-  private pointerToTile(p: Phaser.Input.Pointer): { x: number; y: number } | null {
+  private buyLifestyle(item: LifestyleItem): void {
+    if (this.ended) return;
+    const info = LIFESTYLE_ITEMS.find((i) => i.id === item);
+    if (!this.sim.buyLifestyle(item, this.grid)) {
+      this.showToast(`Need $${info?.cost ?? "?"}`);
+      return;
+    }
+    this.refreshHud();
+    if (item === "dog") {
+      this.spawnDogSprite();
+      this.showToast("Dog shelter — park demand up");
+    } else {
+      this.showToast("Gear store — trail trips happier");
+    }
+  }
+
+  private spawnDogSprite(): void {
+    const parks = this.grid.destinations.filter((d) => d.kind === "dog_park");
+    const anchor =
+      parks[Math.floor(Math.random() * Math.max(1, parks.length))] ??
+      this.grid.destinations[0];
+    const dog = this.add
+      .image(
+        this.worldRoot.x + anchor.x * this.cell + this.cell / 2,
+        this.worldRoot.y + anchor.y * this.cell + this.cell / 2,
+        "dog",
+      )
+      .setScale(SCALE)
+      .setDepth(12);
+    this.dogSprites.push(dog);
+  }
+
+  private wanderDogs(): void {
+    if (this.ended || !this.dogSprites.length) return;
+    for (const dog of this.dogSprites) {
+      const dx = (Math.random() - 0.5) * this.cell * 2;
+      const dy = (Math.random() - 0.5) * this.cell * 2;
+      this.tweens.add({
+        targets: dog,
+        x: dog.x + dx,
+        y: dog.y + dy,
+        duration: 900,
+        ease: "Sine.easeInOut",
+      });
+    }
+  }
+
+  private pointerToTile(
+    p: Phaser.Input.Pointer,
+  ): { x: number; y: number } | null {
     const localX = p.x - this.worldRoot.x;
     const localY = p.y - this.worldRoot.y;
     const x = Math.floor(localX / this.cell);
@@ -369,10 +516,20 @@ export class PlayScene extends Phaser.Scene {
     if (!this.grid.canPlace(tool, tile.x, tile.y)) {
       if (!this.painting) {
         if (terrain === "butte") this.showToast("Can't build on Pilot Butte");
-        else if (terrain === "destination") this.showToast("That's a landmark");
+        else if (
+          terrain === "destination" ||
+          terrain === "brewery" ||
+          terrain === "dog_park" ||
+          terrain === "pickleball" ||
+          terrain === "volleyball"
+        )
+          this.showToast("Already a destination");
         else if (terrain === "water" && tool !== "bridge")
-          this.showToast("Use Bridge (3) or Road over water");
-        else if (terrain === "road" || terrain === "bridge")
+          this.showToast("Use Bridge (3) over water");
+        else if (
+          (terrain === "road" || terrain === "bridge") &&
+          tool !== "roundabout"
+        )
           this.showToast("Press 2 for Roundabout on roads");
       }
       return;
@@ -384,21 +541,49 @@ export class PlayScene extends Phaser.Scene {
       return;
     }
 
+    const trafficBefore =
+      tool === "roundabout" ? this.sim.trafficPercent() : 0;
+
     if (!this.grid.place(tool, tile.x, tile.y)) return;
 
     this.sim.recomputeHappiness(this.grid);
     this.redrawTile(tile.x, tile.y);
+    this.refreshRoadNeighbors(tile.x, tile.y);
+    if (isAmenityTool(tool)) this.redrawDestinationLabels();
     this.refreshHud();
     this.flashPlace(tile.x, tile.y, cost);
 
     if (tool === "roundabout") {
-      this.showToast("Roundabout placed — traffic flows better");
+      const after = this.sim.trafficPercent();
+      const arms = roadArmCount(this.grid, tile.x, tile.y);
+      const bonus = roundaboutCapacityBonus(arms);
+      this.showToast(
+        roundaboutFeedbackMessage(arms, trafficBefore, after, bonus),
+      );
+      this.pulseRoundabout(tile.x, tile.y);
+    } else if (isAmenityTool(tool)) {
+      this.showToast(`${tool.replace("_", " ")} opened — happiness up`);
     }
+  }
+
+  private pulseRoundabout(x: number, y: number): void {
+    const cx = this.worldRoot.x + x * this.cell + this.cell / 2;
+    const cy = this.worldRoot.y + y * this.cell + this.cell / 2;
+    const ring = this.add
+      .circle(cx, cy, this.cell * 0.7, 0x7ec8a3, 0.35)
+      .setDepth(25);
+    this.tweens.add({
+      targets: ring,
+      scale: 1.8,
+      alpha: 0,
+      duration: 420,
+      onComplete: () => ring.destroy(),
+    });
   }
 
   redrawTile(x: number, y: number): void {
     const terrain = this.grid.terrain[y][x];
-    this.tileSprites[y][x].setTexture(this.baseTexture(terrain));
+    this.tileSprites[y][x].setTexture(this.baseTexture(terrain, x, y));
 
     const existing = this.overlaySprites[y][x];
     if (existing) {
@@ -414,6 +599,23 @@ export class PlayScene extends Phaser.Scene {
         .setScale(SCALE);
       this.worldRoot.add(over);
       this.overlaySprites[y][x] = over;
+    }
+  }
+
+  /** Keep center lines continuous when a neighbor road is placed. */
+  private refreshRoadNeighbors(x: number, y: number): void {
+    const neighbors: Array<[number, number]> = [
+      [x, y - 1],
+      [x + 1, y],
+      [x, y + 1],
+      [x - 1, y],
+    ];
+    for (const [nx, ny] of neighbors) {
+      if (!this.grid.inBounds(nx, ny)) continue;
+      const t = this.grid.terrain[ny][nx];
+      if (t === "road" || t === "bridge" || t === "roundabout") {
+        this.redrawTile(nx, ny);
+      }
     }
   }
 
@@ -451,11 +653,22 @@ export class PlayScene extends Phaser.Scene {
   private tickSecond(): void {
     if (this.ended) return;
     this.secondsLeft -= 1;
-    const income = this.sim.tickSecond(this.grid);
-    if (income > 0 && this.secondsLeft % 5 === 0) {
-      // Quiet pulse — avoid toast spam; money HUD updates
+    this.sim.tickSecond(this.grid);
+
+    if (this.sim.hearts < this.prevHearts) {
+      this.showToast(
+        this.sim.outOfLives
+          ? "Out of hearts — game over!"
+          : `Lost a heart! ${this.sim.hearts} left (sat under ${LOW_SAT_THRESHOLD}%)`,
+      );
+      this.prevHearts = this.sim.hearts;
     }
+
     this.refreshHud();
+    if (this.sim.outOfLives) {
+      this.endRun();
+      return;
+    }
     if (this.secondsLeft <= 0) this.endRun();
   }
 
@@ -469,9 +682,13 @@ export class PlayScene extends Phaser.Scene {
       return;
     }
 
-    Phaser.Utils.Array.Shuffle(pairs);
-    const batchSize = this.sim.tripBatchSize();
-    const batch = pairs.slice(0, Math.min(batchSize, pairs.length));
+    const demandLoad = connectedDemandLoad(pairs, this.grid);
+    const batchSize = this.sim.tripBatchSize(
+      this.grid.destinations.length,
+      demandLoad,
+    );
+    // Prefer high-demand corridors (Parkway / downtown) over fringe pairs
+    const batch = pickWeightedPairs(pairs, Math.min(batchSize, pairs.length));
 
     for (const [a, b] of batch) {
       const path = this.grid.pathBetween(a.x, a.y, b.x, b.y);
@@ -479,87 +696,196 @@ export class PlayScene extends Phaser.Scene {
 
       const circles = this.grid.countRoundaboutsOnPath(path);
       const chance = this.sim.tripSuccessChance(circles, path.length);
-      if (Math.random() > chance) {
-        // Stuck in traffic — no payout, slight happiness sting already via congestion
-        continue;
-      }
+      if (Math.random() > chance) continue;
 
-      const payout = TRIP_PAYOUT + (circles > 0 ? 1 : 0);
+      const mult = this.sim.tripPayoutMultiplier(a, b);
+      const payout = Math.max(1, Math.round((TRIP_PAYOUT + (circles > 0 ? 2 : 0)) * mult));
       this.grid.money += payout;
       this.grid.trips += 1;
-      this.spawnCar(path, payout);
+      this.spawnCar(path, payout, circles);
     }
     this.refreshHud();
   }
 
-  private spawnCar(path: Array<[number, number]>, payout: number): void {
+  private pickCarTexture(): string {
+    return Phaser.Utils.Array.GetRandom([...CAR_KEYS]) as string;
+  }
+
+  private spawnCar(
+    path: Array<[number, number]>,
+    payout: number,
+    circles: number,
+  ): void {
+    if (path.length < 2) return;
+    const carId = this.traffic.createCarId();
     const [sx, sy] = path[0];
+    const firstDx = path[1][0] - sx;
+    const firstDy = path[1][1] - sy;
+    const startDir = dirFromDelta(firstDx, firstDy);
+
+    // Only blocked by another car already leaving in the same direction
+    if (!this.traffic.canSpawn(sx, sy, carId, startDir)) return;
+
+    this.traffic.occupy(sx, sy, carId, startDir);
+    const start = this.laneWorldPos(sx, sy, firstDx, firstDy);
     const car = this.add
-      .image(
-        this.worldRoot.x + sx * this.cell + this.cell / 2,
-        this.worldRoot.y + sy * this.cell + this.cell / 2,
-        "car",
-      )
+      .image(start.x, start.y, this.pickCarTexture())
       .setScale(SCALE)
       .setDepth(10);
+    car.setAngle(this.facingAngle(sx, sy, path[1][0], path[1][1]));
 
-    // Congestion slows cars a bit; roundabouts on path speed them up
-    const circles = this.grid.countRoundaboutsOnPath(path);
-    const stepMs = Math.max(
-      70,
-      Math.floor(140 + this.sim.congestion * 80 - circles * 20),
-    );
+    this.sim.activeCars += 1;
+    const baseStep = this.sim.carStepMs(circles);
 
-    const targets = path.slice(1).map(([x, y]) => ({
-      x: this.worldRoot.x + x * this.cell + this.cell / 2,
-      y: this.worldRoot.y + y * this.cell + this.cell / 2,
-    }));
+    const finish = () => {
+      this.traffic.releaseAll(carId);
+      this.sim.activeCars = Math.max(0, this.sim.activeCars - 1);
+      if (!car.active) return;
+      const tip = this.add
+        .text(car.x, car.y - 12, `+$${payout}`, {
+          fontFamily: "monospace",
+          fontSize: "12px",
+          color: "#7ec8a3",
+        })
+        .setOrigin(0.5)
+        .setDepth(30);
+      this.tweens.add({
+        targets: tip,
+        y: tip.y - 18,
+        alpha: 0,
+        duration: 500,
+        onComplete: () => tip.destroy(),
+      });
+      car.destroy();
+    };
 
-    this.tweens.chain({
-      targets: car,
-      tweens: targets.map((t) => ({
-        x: t.x,
-        y: t.y,
-        duration: stepMs,
-      })),
-      onComplete: () => {
-        const tip = this.add
-          .text(car.x, car.y - 12, `+$${payout}`, {
-            fontFamily: "monospace",
-            fontSize: "12px",
-            color: "#7ec8a3",
-          })
-          .setOrigin(0.5)
-          .setDepth(30);
+    const advance = (index: number) => {
+      if (this.ended || !car.active) {
+        this.traffic.releaseAll(carId);
+        this.sim.activeCars = Math.max(0, this.sim.activeCars - 1);
+        if (car.active) car.destroy();
+        return;
+      }
+      if (index >= path.length - 1) {
+        finish();
+        return;
+      }
+
+      const [cx, cy] = path[index];
+      const [nx, ny] = path[index + 1];
+      const dir = dirFromDelta(nx - cx, ny - cy);
+
+      const tryMove = () => {
+        if (this.ended || !car.active) {
+          this.traffic.releaseAll(carId);
+          this.sim.activeCars = Math.max(0, this.sim.activeCars - 1);
+          if (car.active) car.destroy();
+          return;
+        }
+
+        // Wait only for same-lane traffic or conflicting intersection moves
+        if (!this.traffic.canEnter(this.grid, carId, nx, ny, dir)) {
+          this.time.delayedCall(120, tryMove);
+          return;
+        }
+
+        this.traffic.occupy(nx, ny, carId, dir);
+        const pos = this.laneWorldPos(nx, ny, nx - cx, ny - cy);
+        const angle = this.facingAngle(cx, cy, nx, ny);
+        const turning =
+          index + 2 < path.length &&
+          this.facingAngle(cx, cy, nx, ny) !==
+            this.facingAngle(nx, ny, path[index + 2][0], path[index + 2][1]);
+        const enteringJunction = isIntersection(this.grid, nx, ny);
+        const duration =
+          baseStep + (enteringJunction ? 70 : 0) + (turning ? 60 : 0);
+
+        car.setAngle(angle);
         this.tweens.add({
-          targets: tip,
-          y: tip.y - 18,
-          alpha: 0,
-          duration: 500,
-          onComplete: () => tip.destroy(),
+          targets: car,
+          x: pos.x,
+          y: pos.y,
+          duration,
+          ease: "Linear",
+          onComplete: () => {
+            this.traffic.release(cx, cy, carId);
+            advance(index + 1);
+          },
         });
-        car.destroy();
-      },
-    });
+      };
+
+      // Brief check at stop line only when entering a junction
+      if (isIntersection(this.grid, nx, ny)) {
+        this.time.delayedCall(60, tryMove);
+      } else {
+        tryMove();
+      }
+    };
+
+    advance(0);
+  }
+
+  /** Right-hand lane offset from travel direction (dx, dy). */
+  private laneWorldPos(
+    x: number,
+    y: number,
+    travelDx: number,
+    travelDy: number,
+  ): { x: number; y: number } {
+    const cx = this.worldRoot.x + x * this.cell + this.cell / 2;
+    const cy = this.worldRoot.y + y * this.cell + this.cell / 2;
+    const lane = 4;
+    if (travelDx > 0) return { x: cx, y: cy + lane }; // east → keep right (south)
+    if (travelDx < 0) return { x: cx, y: cy - lane }; // west → north
+    if (travelDy > 0) return { x: cx - lane, y: cy }; // south → west
+    if (travelDy < 0) return { x: cx + lane, y: cy }; // north → east
+    return { x: cx, y: cy };
+  }
+
+  private facingAngle(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+  ): number {
+    if (x1 > x0) return 90;
+    if (x1 < x0) return -90;
+    if (y1 > y0) return 180;
+    return 0;
   }
 
   endRun(): void {
     if (this.ended) return;
     this.ended = true;
-    this.sim.recomputeHappiness(this.grid);
+    if (!this.sim.outOfLives) {
+      this.sim.recomputeHappiness(this.grid);
+    }
+    const avg = this.sim.avgHappiness();
     const result: RunResult = {
       population: this.sim.population,
       happiness: this.sim.happiness,
       peakHappiness: this.sim.peakHappiness,
+      avgHappiness: avg,
       money: this.grid.money,
       trips: this.grid.trips,
       roadsBuilt: this.grid.roadsBuilt,
       roundabouts: this.grid.roundabouts,
+      amenities: this.grid.amenitiesBuilt,
+      breweries: this.grid.countByKind("brewery"),
+      dogParks: this.grid.countByKind("dog_park"),
+      lifestyle: { ...this.sim.lifestyle },
+      outOfLives: this.sim.outOfLives,
+      heartsLeft: this.sim.hearts,
+      heartsLost: this.sim.heartsLost,
+      difficulty: this.sim.difficulty.id,
+      grade: gradeFor(avg, this.sim.outOfLives),
       timeLeft: this.secondsLeft,
       nickname: nicknameFor(
         this.sim.happiness,
         this.sim.population,
         this.grid.trips,
+        this.sim.lifestyle,
+        this.sim.outOfLives,
       ),
     };
     this.scene.start("Results", result);

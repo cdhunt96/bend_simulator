@@ -1,58 +1,161 @@
 import {
+  DOG_COST,
+  GEAR_COST,
+  LOW_SAT_HEART_SECONDS,
+  LOW_SAT_THRESHOLD,
   POP_GROWTH_LATE_BONUS,
   POP_GROWTH_PER_SEC,
   RUN_SECONDS,
   SATISFACTION_INCOME_RATE,
+  STARTING_HAPPINESS,
+  STARTING_HEARTS,
   STARTING_POPULATION,
+  type DestinationDef,
+  type LifestyleItem,
+  type LifestyleState,
 } from "./constants";
+import {
+  difficultyById,
+  type DifficultyConfig,
+  type DifficultyId,
+} from "./difficulty";
 import type { GridModel } from "./GridModel";
+import { connectedDemandLoad } from "./trafficDemand";
 
 /**
- * M1 stub: population growth, congestion, happiness, satisfaction income.
- * Roundabouts raise network capacity (flow tool) — they are not the score.
+ * Population, traffic, happiness, hearts, lifestyle, satisfaction income.
+ * Roundabouts lower citywide traffic; low satisfaction drains hearts.
  */
 export class Simulation {
   population = STARTING_POPULATION;
-  happiness = 55;
+  happiness = STARTING_HAPPINESS;
   congestion = 0;
-  peakHappiness = 0;
+  peakHappiness = STARTING_HAPPINESS;
+  happinessSum = 0;
+  happinessSamples = 0;
+  hearts = STARTING_HEARTS;
+  heartsLost = 0;
+  lowSatSeconds = 0;
+  outOfLives = false;
+  activeCars = 0;
+  lifestyle: LifestyleState = { gear: 0, dogs: 0 };
+  difficulty: DifficultyConfig;
   private elapsed = 0;
+
+  constructor(difficultyId: DifficultyId = "normal") {
+    this.difficulty = difficultyById(difficultyId);
+  }
+
+  trafficPercent(): number {
+    return Math.round(this.congestion * 100);
+  }
+
+  trafficLabel(): string {
+    const p = this.trafficPercent();
+    if (p < 25) return `Traffic ${p}% light`;
+    if (p < 50) return `Traffic ${p}% rising`;
+    if (p < 75) return `Traffic ${p}% heavy`;
+    return `Traffic ${p}% jammed`;
+  }
+
+  heartsDisplay(): string {
+    const full = "♥".repeat(Math.max(0, this.hearts));
+    const empty = "♡".repeat(Math.max(0, STARTING_HEARTS - this.hearts));
+    return full + empty;
+  }
 
   tickSecond(grid: GridModel): number {
     this.elapsed += 1;
-    const late = this.elapsed > RUN_SECONDS * 0.45;
-    const growth =
+    const late = this.elapsed > RUN_SECONDS * 0.35;
+    const baseGrowth =
       POP_GROWTH_PER_SEC + (late ? POP_GROWTH_LATE_BONUS : 0);
-    this.population = Math.floor(this.population + growth);
+    this.population = Math.floor(
+      this.population + baseGrowth * this.difficulty.popGrowthMul,
+    );
 
     this.recomputeHappiness(grid);
 
-    const income = Math.floor(
-      this.population * (this.happiness / 100) * SATISFACTION_INCOME_RATE,
-    );
-    grid.money += income;
-    return income;
+    this.happinessSum += this.happiness;
+    this.happinessSamples += 1;
+
+    this.tickHearts();
+
+    const happyFactor =
+      this.happiness <= 0 ? 0.02 : this.happiness / 100;
+    const trafficTax = 1 - this.congestion * 0.45;
+    const income =
+      this.population *
+      happyFactor *
+      SATISFACTION_INCOME_RATE *
+      this.difficulty.incomeMul *
+      Math.max(0.2, trafficTax);
+
+    // Breweries add a small income bump when connected into the economy
+    const breweries = grid.countByKind("brewery");
+    const gained = Math.floor(income * (1 + Math.min(0.2, breweries * 0.04)));
+    grid.money += gained;
+    return gained;
+  }
+
+  private tickHearts(): void {
+    if (this.outOfLives) return;
+
+    if (this.happiness < LOW_SAT_THRESHOLD) {
+      this.lowSatSeconds += 1;
+      if (this.lowSatSeconds >= LOW_SAT_HEART_SECONDS) {
+        this.lowSatSeconds = 0;
+        this.hearts = Math.max(0, this.hearts - 1);
+        this.heartsLost += 1;
+        if (this.hearts <= 0) {
+          this.outOfLives = true;
+        }
+      }
+    } else {
+      this.lowSatSeconds = Math.max(0, this.lowSatSeconds - 2);
+    }
+  }
+
+  secondsToHeartLoss(): number | null {
+    if (this.happiness >= LOW_SAT_THRESHOLD) return null;
+    return Math.max(0, LOW_SAT_HEART_SECONDS - this.lowSatSeconds);
   }
 
   recomputeHappiness(grid: GridModel): void {
+    this.recomputeTraffic(grid);
+
     const pairs = grid.connectedPairs();
     const maxPairs = Math.max(1, grid.maxPossiblePairs());
     const connectedShare = pairs.length / maxPairs;
 
-    // Demand scales with population; early game should feel calm.
-    const demand = this.population / 110;
-    const capacity = grid.networkCapacity();
-    this.congestion = clamp(0, 1, demand / Math.max(1, capacity) - 0.4);
-
     const connectedDests = this.countConnectedDests(grid);
-    const isolated = Math.max(0, grid.destinations.length - Math.max(1, connectedDests));
+    const totalDests = Math.max(1, grid.destinations.length);
+    const unconnectedShare = 1 - connectedDests / totalDests;
+
+    const parks = grid.countByKind("dog_park");
+    const breweries = grid.countByKind("brewery");
+    const pickle = grid.countByKind("pickleball");
+    const volley = grid.countByKind("volleyball");
+    const amenityBoost =
+      parks * 4 +
+      breweries * 3.5 +
+      pickle * 3 +
+      volley * 3 +
+      this.connectedAmenityBonus(grid) * 1.2;
+
+    const lifestyleBoost =
+      Math.min(8, this.lifestyle.gear * 1.5) +
+      Math.min(10, this.lifestyle.dogs * 2 + parks * this.lifestyle.dogs * 0.5);
+
+    const congestionHit =
+      this.congestion * 58 * this.difficulty.congestionHappyMul;
 
     let h =
-      52 +
-      connectedShare * 38 +
-      Math.min(12, grid.roundabouts * 2.5) -
-      this.congestion * 48 -
-      isolated * 2.5;
+      54 +
+      connectedShare * 30 +
+      Math.min(24, amenityBoost) +
+      lifestyleBoost -
+      congestionHit -
+      unconnectedShare * 12;
 
     this.happiness = Math.round(clamp(0, 100, h));
     if (this.happiness > this.peakHappiness) {
@@ -60,23 +163,89 @@ export class Simulation {
     }
   }
 
-  /** How many trips to attempt this pulse — scales with population. */
-  tripBatchSize(): number {
-    return Math.min(5, 1 + Math.floor(this.population / 350));
+  recomputeTraffic(grid: GridModel): void {
+    // Weighted pair load; roundabouts on a corridor cut that pair's demand
+    const demandLoad = connectedDemandLoad(grid.connectedPairs(), grid);
+    const demand =
+      (this.population / 65 +
+        this.activeCars * 0.45 +
+        demandLoad * 0.09) *
+      this.difficulty.trafficDemandMul;
+    const capacity = Math.max(
+      1,
+      grid.networkCapacity() + this.difficulty.capacityBonus,
+    );
+    this.congestion = clamp(0, 1, demand / capacity);
   }
 
-  /**
-   * Chance a trip succeeds. Congestion lowers success; roundabouts on the
-   * path improve local flow (wait down).
-   */
+  avgHappiness(): number {
+    if (this.happinessSamples === 0) return this.happiness;
+    return this.happinessSum / this.happinessSamples;
+  }
+
+  buyLifestyle(item: LifestyleItem, grid: GridModel): boolean {
+    const cost = item === "gear" ? GEAR_COST : DOG_COST;
+    if (grid.money < cost) return false;
+    grid.money -= cost;
+    if (item === "gear") this.lifestyle.gear += 1;
+    else this.lifestyle.dogs += 1;
+    this.recomputeHappiness(grid);
+    return true;
+  }
+
+  tripBatchSize(destinationCount = 4, demandLoad = 0): number {
+    const fromPop = 1 + Math.floor(this.population / 240);
+    const fromDests = Math.floor(destinationCount / 5);
+    const fromTraffic = this.congestion > 0.45 ? 1 : 0;
+    // Busier connected corridors (ODOT-weighted) spawn a few more trips
+    const fromDemand = demandLoad >= 4 ? 1 : 0;
+    // Cap concurrent spawns; opposing lanes can share cells now
+    return Math.min(8, fromPop + fromDests + fromTraffic + fromDemand);
+  }
+
   tripSuccessChance(roundaboutsOnPath: number, pathLen: number): number {
-    const flowBoost = Math.min(0.35, roundaboutsOnPath * 0.12);
-    const longHaulPenalty = Math.min(0.2, Math.max(0, pathLen - 10) * 0.02);
+    const flowBoost = Math.min(0.55, roundaboutsOnPath * 0.22);
+    const longHaulPenalty = Math.min(0.25, Math.max(0, pathLen - 8) * 0.025);
     return clamp(
-      0.2,
-      0.98,
-      0.9 - this.congestion * 0.55 + flowBoost - longHaulPenalty,
+      0.15,
+      0.95,
+      0.88 - this.congestion * 0.68 + flowBoost - longHaulPenalty,
     );
+  }
+
+  tripPayoutMultiplier(a: DestinationDef, b: DestinationDef): number {
+    let m = 1;
+    const kinds = new Set([a.kind, b.kind]);
+    if (
+      (kinds.has("landmark") &&
+        (a.id.includes("phils") || b.id.includes("phils"))) ||
+      kinds.has("volleyball") ||
+      kinds.has("pickleball")
+    ) {
+      m += this.lifestyle.gear * 0.1;
+    }
+    if (kinds.has("dog_park")) {
+      m += this.lifestyle.dogs * 0.12;
+    }
+    return m;
+  }
+
+  carStepMs(roundaboutsOnPath: number): number {
+    return Math.max(
+      140,
+      Math.floor(260 + this.congestion * 180 - roundaboutsOnPath * 48),
+    );
+  }
+
+  private connectedAmenityBonus(grid: GridModel): number {
+    const linked = new Set<string>();
+    for (const [a, b] of grid.connectedPairs()) {
+      linked.add(a.id);
+      linked.add(b.id);
+    }
+    return grid.destinations.filter(
+      (d) => d.kind !== "landmark" && linked.has(d.id),
+    ).length;
   }
 
   private countConnectedDests(grid: GridModel): number {
@@ -85,7 +254,6 @@ export class Simulation {
       linked.add(a.id);
       linked.add(b.id);
     }
-    // A lone destination with stub roads still "counts" as present
     if (linked.size === 0) return 1;
     return linked.size;
   }
