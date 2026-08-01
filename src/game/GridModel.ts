@@ -203,8 +203,8 @@ export class GridModel {
     return (
       this.roadsBuilt +
       this.bridgesBuilt * 2 +
-      this.roundabouts * 5 +
-      4 // base so early game isn't instantly crushed
+      this.roundabouts * 6 +
+      10 // base so early game starts calm
     );
   }
 }

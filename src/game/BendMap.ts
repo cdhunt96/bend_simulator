@@ -2,15 +2,13 @@ import {
   MAP_H,
   MAP_W,
   type DestinationDef,
+  type LifestyleState,
   type Terrain,
 } from "./constants";
 
 /**
  * Authored Bend tilemap inspired by assets/map/reference-bend-landmarks.png.
  * Relative layout only — not GIS-accurate, not the reference art.
- *
- * Spine: Deschutes River N–S with a center bend (Drake Park).
- * West: trails / Phil's. East: Downtown + Pilot Butte.
  */
 export function createBendTerrain(): Terrain[][] {
   const grid: Terrain[][] = Array.from({ length: MAP_H }, () =>
@@ -20,7 +18,7 @@ export function createBendTerrain(): Terrain[][] {
   // Deschutes River — vertical corridor with a bend near mid-map
   for (let y = 0; y < MAP_H; y++) {
     let x = 11;
-    if (y >= 5 && y <= 9) x = 12; // bend toward Drake Park
+    if (y >= 5 && y <= 9) x = 12;
     if (y >= 10) x = 11;
     grid[y][x] = "water";
     grid[y][x + 1] = "water";
@@ -42,7 +40,6 @@ export function createBendTerrain(): Terrain[][] {
     }
   }
 
-  // West / trail pines denser; a few east scatter
   const trees: Array<[number, number]> = [
     [1, 2],
     [2, 5],
@@ -67,13 +64,14 @@ export function createBendTerrain(): Terrain[][] {
   return grid;
 }
 
-/** M1 landmark seeds — named Bend destinations. */
+/** Landmark seeds — named Bend destinations. */
 export const DESTINATIONS: DestinationDef[] = [
   {
     id: "downtown",
     name: "Downtown",
     x: 18,
     y: 6,
+    kind: "landmark",
     building: "building_a",
   },
   {
@@ -81,6 +79,7 @@ export const DESTINATIONS: DestinationDef[] = [
     name: "Drake Park",
     x: 14,
     y: 7,
+    kind: "landmark",
     building: "building_b",
   },
   {
@@ -88,6 +87,7 @@ export const DESTINATIONS: DestinationDef[] = [
     name: "Old Mill",
     x: 15,
     y: 11,
+    kind: "landmark",
     building: "building_c",
   },
   {
@@ -95,20 +95,36 @@ export const DESTINATIONS: DestinationDef[] = [
     name: "Phil's Trailhead",
     x: 3,
     y: 12,
+    kind: "landmark",
     building: "building_d",
   },
 ];
+
+export function gradeFor(avgHappiness: number, softFailed: boolean): string {
+  if (softFailed) return "F";
+  if (avgHappiness >= 80) return "A";
+  if (avgHappiness >= 68) return "B";
+  if (avgHappiness >= 55) return "C";
+  if (avgHappiness >= 40) return "D";
+  return "F";
+}
 
 export function nicknameFor(
   happiness: number,
   population: number,
   trips: number,
+  lifestyle: LifestyleState,
+  softFailed: boolean,
 ): string {
-  if (happiness >= 75 && population >= 900) return "Livability Legend";
-  if (happiness >= 65) return "Keep Bend Weird (and Moving)";
-  if (happiness >= 50 && trips >= 25) return "Almost a Local";
+  if (softFailed) return "Recall Election Incoming";
+  if (happiness >= 78 && lifestyle.dogs >= 2 && lifestyle.ipa >= 2)
+    return "Livability Legend";
+  if (happiness >= 70 && population >= 1200) return "Keep Bend Weird (and Moving)";
+  if (lifestyle.ipa >= 4) return "Hoppy Mayor";
+  if (lifestyle.dogs >= 3) return "Dog Town Czar";
+  if (happiness >= 60 && trips >= 40) return "Almost a Local";
   if (happiness < 30) return "Still Stuck on Greenwood";
-  if (population >= 1000 && happiness < 45) return "Growth Without Grease";
-  if (trips >= 15) return "River Crossing Apprentice";
+  if (population >= 1400 && happiness < 45) return "Growth Without Grease";
+  if (trips >= 20) return "River Crossing Apprentice";
   return "Needs a Map";
 }

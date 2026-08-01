@@ -15,7 +15,7 @@ export class Simulation {
   population = STARTING_POPULATION;
   happiness = 55;
   congestion = 0;
-  peakHappiness = 55;
+  peakHappiness = 0;
   private elapsed = 0;
 
   tickSecond(grid: GridModel): number {
@@ -39,20 +39,20 @@ export class Simulation {
     const maxPairs = Math.max(1, grid.maxPossiblePairs());
     const connectedShare = pairs.length / maxPairs;
 
-    const demand = this.population / 55;
+    // Demand scales with population; early game should feel calm.
+    const demand = this.population / 110;
     const capacity = grid.networkCapacity();
-    // Roundabouts / roads absorb demand; leftover becomes congestion 0–1
-    this.congestion = clamp(0, 1, demand / Math.max(1, capacity) - 0.15);
+    this.congestion = clamp(0, 1, demand / Math.max(1, capacity) - 0.4);
+
+    const connectedDests = this.countConnectedDests(grid);
+    const isolated = Math.max(0, grid.destinations.length - Math.max(1, connectedDests));
 
     let h =
-      38 +
-      connectedShare * 42 +
-      grid.roundabouts * 1.5 -
-      this.congestion * 55;
-
-    // Isolated destinations hurt a little
-    const isolated = grid.destinations.length - this.countConnectedDests(grid);
-    h -= isolated * 4;
+      52 +
+      connectedShare * 38 +
+      Math.min(12, grid.roundabouts * 2.5) -
+      this.congestion * 48 -
+      isolated * 2.5;
 
     this.happiness = Math.round(clamp(0, 100, h));
     if (this.happiness > this.peakHappiness) {
@@ -73,9 +73,9 @@ export class Simulation {
     const flowBoost = Math.min(0.35, roundaboutsOnPath * 0.12);
     const longHaulPenalty = Math.min(0.2, Math.max(0, pathLen - 10) * 0.02);
     return clamp(
-      0.15,
+      0.2,
       0.98,
-      0.92 - this.congestion * 0.65 + flowBoost - longHaulPenalty,
+      0.9 - this.congestion * 0.55 + flowBoost - longHaulPenalty,
     );
   }
 
@@ -85,6 +85,8 @@ export class Simulation {
       linked.add(a.id);
       linked.add(b.id);
     }
+    // A lone destination with stub roads still "counts" as present
+    if (linked.size === 0) return 1;
     return linked.size;
   }
 }
